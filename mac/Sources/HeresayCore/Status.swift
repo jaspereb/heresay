@@ -25,9 +25,9 @@ public struct NoteFacts: Equatable, Sendable {
 public enum StatusRules {
     /// The status of one note (PROTOCOL.md §6).
     ///
-    /// `changes` and `messages` are agent.json's readable items (right shape, first of each id). The caller passes
-    /// none when agent.json is missing or names another round. Items for other notes, or with `rev` above the
-    /// note's `sentRev`, are skipped here.
+    /// `changes` and `messages` are the items that count (`AgentDocument.index(notes:)`). The caller passes none when
+    /// agent.json is missing or names another round. Items for other notes, or with `rev` above the note's
+    /// `sentRev`, are skipped here too.
     public static func status(of note: NoteFacts, send: SendInfo?, decisions: [String: Decision],
                               changes: [Change], messages: [Message], finished: Finished?) -> NoteStatus {
         if note.deleted { return .hidden }
@@ -54,7 +54,7 @@ public struct ReviewSnapshot: Sendable {
     public let notes: NotesFile
     /// nil when there is no agent.json yet.
     public let agent: AgentDocument?
-    /// Agent items that count: right shape, first of their id, for a note that exists, `rev` not above its sentRev.
+    /// Agent items that count (PROTOCOL.md §8, `AgentDocument.index(notes:)`), in file order.
     public private(set) var changes: [Change] = []
     public private(set) var messages: [Message] = []
     /// Why other items don't count, for `check` and the app's [Details].
@@ -64,30 +64,10 @@ public struct ReviewSnapshot: Sendable {
         self.notes = notes
         self.agent = agent
         guard let agent, agentIsForThisRound else { return }
-        for e in agent.changes where e.value == nil {
-            itemProblems.append(AgentProblem(line: e.line, item: e.label, message: e.problem ?? "can't be read"))
-        }
-        for e in agent.messages where e.value == nil {
-            itemProblems.append(AgentProblem(line: e.line, item: e.label, message: e.problem ?? "can't be read"))
-        }
-        itemProblems += agent.duplicateProblems
-        let lineOf = Dictionary(agent.changes.compactMap { e in e.id.map { ($0, e.line) } }, uniquingKeysWith: { a, _ in a })
-            .merging(Dictionary(agent.messages.compactMap { e in e.id.map { ($0, e.line) } }, uniquingKeysWith: { a, _ in a })) { a, _ in a }
-        func check(_ id: String, _ kind: String, _ ref: NoteRef, _ rev: Int) -> Bool {
-            guard let note = note(ref) else {
-                itemProblems.append(AgentProblem(line: lineOf[id] ?? nil, item: "\(kind) \(id)", message: "there is no \(ref.label) in notes.json"))
-                return false
-            }
-            guard rev <= note.sentRev else {
-                let why = note.sentRev == 0 ? "note \(note.number) hasn't been sent to you yet"
-                    : "\"rev\" is \(rev) but note \(note.number)'s sentRev is \(note.sentRev); use \(note.sentRev)"
-                itemProblems.append(AgentProblem(line: lineOf[id] ?? nil, item: "\(kind) \(id)", message: why))
-                return false
-            }
-            return true
-        }
-        changes = agent.readableChanges.filter { check($0.id, "change", $0.note, $0.rev) }
-        messages = agent.readableMessages.filter { check($0.id, "message", $0.note, $0.rev) }
+        let index = agent.index(notes: notes.notes.map(NoteFacts.init))
+        changes = index.changes
+        messages = index.messages
+        itemProblems = index.problems
     }
 
     /// True when agent.json exists and its `round` is this round. Otherwise it is ignored as a whole.

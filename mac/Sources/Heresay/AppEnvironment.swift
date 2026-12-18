@@ -16,6 +16,9 @@ final class AppEnvironment {
 
     static let launchedKey = "HeresayLaunchedBefore"
 
+    /// The page's remembered choices. Made on first use, after `testMode` is set at launch.
+    lazy var prefs = PrefStore(defaults: testMode ? nil : .standard)
+
     /// Records this launch; returns true if it is the first.
     func noteLaunch(defaults: UserDefaults = .standard) -> Bool {
         if defaults.bool(forKey: Self.launchedKey) { return false }
@@ -54,6 +57,7 @@ final class AppEnvironment {
             "speech": SpeechService.shared.status.rawValue,
             "firstRun": firstRun,
             "claudeDesktopInstalled": claudeDesktopInstalled,
+            "prefs": prefs.json,
         ]
     }
 

@@ -40,6 +40,7 @@ enum BridgeCommand: Equatable {
     case copy(String), reveal
     case openSettings(pane: String)
     case agentInfo, addToClaudeDesktop, moveToApplications
+    case setPref(Pref, PrefValue)
 
     /// The longest strings each argument may carry (before the folder's own limits apply).
     static let maxJSONBytes = ProtocolLimits.textJsonBytes
@@ -110,6 +111,14 @@ enum BridgeCommand: Equatable {
         case "agent.info": return none(.agentInfo)
         case "agent.addToClaudeDesktop": return none(.addToClaudeDesktop)
         case "app.moveToApplications": return none(.moveToApplications)
+        case "app.setPref":
+            guard keys(["key", "value"]), let k = str("key", max: 32), let pref = Pref(rawValue: k) else { return bad }
+            if pref.isFlag {
+                guard let n = args["value"] as? NSNumber, isBool(n) else { return bad }
+                return .success(.setPref(pref, .flag(n.boolValue)))
+            }
+            guard let v = str("value", max: 40), Pref.isChoice(v) else { return bad }
+            return .success(.setPref(pref, .text(v)))
         default:
             return .failure(BridgeError(.unknown, "unknown command"))
         }
@@ -214,6 +223,9 @@ extension WebWindowController {
             return null
         case .moveToApplications:
             try await app?.moveToApplications()
+            return null
+        case .setPref(let pref, let value):
+            AppEnvironment.shared.prefs.set(pref, value)
             return null
         }
     }

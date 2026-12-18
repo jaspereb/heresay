@@ -22,21 +22,36 @@ struct AppLocation: Equatable {
     }
 }
 
-enum MoveError: Error { case copyFailed(String), invalidCopy }
+enum MoveError: Error, Equatable { case copyFailed(String), invalidCopy, newerInstalled }
 
 enum MoveToApplications {
+    static var applicationFolders: [URL] {
+        [URL(fileURLWithPath: "/Applications", isDirectory: true),
+         URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Applications", isDirectory: true)]
+    }
+
     /// Copies the app into /Applications (or ~/Applications when /Applications can't be written), replacing an older
-    /// copy (moved to the Trash), and returns the new app's URL.
+    /// copy (moved to the Trash), and returns the new app's URL. A newer copy already there is never replaced
+    /// (`MoveError.newerInstalled`): a stale disk image must not downgrade the app.
     ///
-    /// The copy is checked against its code signature. Its quarantine flag is then removed: the user has already
-    /// approved this exact app, and without that the copy would be blocked a second time right after the move.
-    static func install(from source: URL, fileManager fm: FileManager = .default) throws -> URL {
+    /// The copy is checked against its code signature, strictly and with everything nested in it. Its quarantine
+    /// flag is then removed: the user has already approved this exact app, and without that the copy would be
+    /// blocked a second time right after the move.
+    static func install(from source: URL, into folders: [URL] = applicationFolders,
+                        fileManager fm: FileManager = .default) throws -> URL {
         let name = source.lastPathComponent
         var errors: [String] = []
-        let home = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Applications", isDirectory: true)
-        for dir in [URL(fileURLWithPath: "/Applications", isDirectory: true), home] {
+        let mine = version(of: source)
+        for dir in folders {
+            let dest = dir.appendingPathComponent(name)
+            if fm.fileExists(atPath: dest.path), let theirs = version(of: dest), let mine,
+               theirs.compare(mine, options: .numeric) == .orderedDescending {
+                throw MoveError.newerInstalled
+            }
+        }
+        for (i, dir) in folders.enumerated() {
             do {
-                if dir == home { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+                if i > 0 { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
                 let dest = dir.appendingPathComponent(name)
                 let tmp = dir.appendingPathComponent(".\(name).tmp-\(getpid())-\(UInt32.random(in: 0...UInt32.max))")
                 try fm.copyItem(at: source, to: tmp)
@@ -55,10 +70,21 @@ enum MoveToApplications {
         throw MoveError.copyFailed(errors.joined(separator: "; "))
     }
 
+    /// `CFBundleShortVersionString` of the app at `url`.
+    static func version(of url: URL) -> String? {
+        let plist = url.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plist),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        return info["CFBundleShortVersionString"] as? String
+    }
+
+    /// Every architecture, strict validation (no extra files or broken resource seals) and nested code (the helper).
+    static let signatureFlags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
+
     static func signatureIsValid(_ app: URL) -> Bool {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return false }
-        return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil) == errSecSuccess
+        return SecStaticCodeCheckValidity(code, signatureFlags, nil) == errSecSuccess
     }
 
     static func removeQuarantine(_ root: URL) {

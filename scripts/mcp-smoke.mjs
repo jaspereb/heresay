@@ -3,7 +3,7 @@
 //
 //   node scripts/mcp-smoke.mjs [path/to/heresay-mcp]
 //
-// Default binary: Heresay.app/Contents/MacOS/heresay-mcp if `make app` ran, else mac/.build/debug/heresay-mcp.
+// Default binary: dist/Heresay.app/Contents/MacOS/heresay-mcp if `make app` ran, else mac/.build/debug/heresay-mcp.
 // 1. Replays both captured Claude Code 2.1.347 handshakes (protocol/fixtures/mcp/): the server/discover era and the
 //    initialize fallback.
 // 2. Runs a whole review on a temporary copy of the fixture: start, get_notes, find_text, propose_changes, reply,
@@ -22,7 +22,7 @@ import assert from 'node:assert/strict';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtures = join(root, 'protocol/fixtures');
 const bin = resolve(process.argv[2] ?? [
-  join(root, 'Heresay.app/Contents/MacOS/heresay-mcp'),
+  join(root, 'dist/Heresay.app/Contents/MacOS/heresay-mcp'),
   join(root, 'mac/.build/debug/heresay-mcp'),
 ].find(existsSync) ?? 'heresay-mcp');
 if (!existsSync(bin)) {

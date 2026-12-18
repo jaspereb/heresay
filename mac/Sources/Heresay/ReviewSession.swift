@@ -15,7 +15,7 @@ final class ReviewSession: SchemeDocument {
     private var pollTimer: Timer?
     private var polling = false
     private var backupTask: Task<Void, Never>?
-    private var backupWanted = false
+    private(set) var backupWanted = false
     private var transcribing: Set<String> = []
     private(set) var lastNotesWrite = Date.distantPast
     private var closed = false
@@ -36,11 +36,21 @@ final class ReviewSession: SchemeDocument {
         recoverLeftovers()
     }
 
-    func close() {
+    /// Stops polling and makes the backup still owed. When the app is quitting (`terminating`), the backup runs here
+    /// and now: a detached one would never get to run.
+    func close(terminating: Bool = false) {
         closed = true
         pollTimer?.invalidate()
         pollTimer = nil
-        if backupWanted { runBackup() }
+        guard backupWanted else { return }
+        if terminating, !isRecording {
+            backupWanted = false
+            backupTask?.cancel()
+            backupTask = nil
+            try? folder.backup()
+        } else {
+            runBackup()
+        }
     }
 
     var isRecording: Bool { Recorder.shared.isRecording(for: self) }
@@ -192,17 +202,25 @@ final class ReviewSession: SchemeDocument {
     private func poll() {
         guard !polling, !closed else { return }
         polling = true
-        let poller = self.poller
         Task {
-            let events = await Task.detached { poller.poll() }.value
+            await self.pollOnce()
             self.polling = false
-            guard !self.closed else { return }
-            for e in events {
-                switch e {
-                case .agentChanged: self.emit?("agentChanged", [:])
-                case .pdfChanged(let sha): self.emit?("pdfChanged", ["sha256": sha])
-                case .folderRestored: self.emit?("folderRestored", [:])
-                }
+        }
+    }
+
+    /// One poll: off the main thread, then each event goes to the page. A changed agent.json is backed up too, so a
+    /// build that wipes the folder can't bring back an older agent.json (lost replies, reused ids).
+    func pollOnce() async {
+        let poller = self.poller
+        let events = await Task.detached { poller.poll() }.value
+        guard !closed else { return }
+        for e in events {
+            switch e {
+            case .agentChanged:
+                emit?("agentChanged", [:])
+                scheduleBackup()
+            case .pdfChanged(let sha): emit?("pdfChanged", ["sha256": sha])
+            case .folderRestored: emit?("folderRestored", [:])
             }
         }
     }

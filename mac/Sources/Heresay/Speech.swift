@@ -2,7 +2,8 @@
 //
 // 1. macOS 26: SpeechTranscriber (else DictationTranscriber) with SpeechAnalyzer on the audio file. If Apple's model
 //    is missing, macOS downloads it in the background (reported as `speech` events); jobs wait for it.
-// 2. macOS 15: SFSpeechRecognizer with requiresOnDeviceRecognition, only if the Mac supports it on the device.
+// 2. macOS 15, or macOS 26 where neither transcriber is available (some Intel Macs): SFSpeechRecognizer with
+//    requiresOnDeviceRecognition, only if the Mac supports it on the device.
 // 3. Otherwise a transcript with `text: null`: the user types. Never a server.
 import AVFoundation
 import Foundation
@@ -29,11 +30,15 @@ struct Transcript: Sendable, Equatable {
     }
 }
 
+/// Which engine transcribes.
+enum SpeechBackend: Sendable, Equatable { case analyzer, recognizer }
+
 @MainActor
 final class SpeechService {
     static let shared = SpeechService()
 
     private(set) var status: SpeechStatus = .unavailable
+    private(set) var backend: SpeechBackend = .recognizer
     private(set) var progress: Double?
     /// Called on every status change; the app sends it to every window as a `speech` event.
     var onStatus: ((SpeechStatus, Double?) -> Void)?
@@ -65,20 +70,25 @@ final class SpeechService {
         }
     }
 
+    /// The engine to use: SpeechAnalyzer when macOS has it (`analyzer` is its status, nil before macOS 26) and it
+    /// has a transcriber for the language, else SFSpeechRecognizer.
+    nonisolated static func choose(analyzer: SpeechStatus?, recognizer: () -> SpeechStatus) -> (SpeechBackend, SpeechStatus) {
+        if let analyzer, analyzer != .unavailable { return (.analyzer, analyzer) }
+        return (.recognizer, recognizer())
+    }
+
     private func refresh(startDownload: Bool) async {
-        if #available(macOS 26.0, *) {
-            let s = await Analyzer26.status(locale: Locale.current)
-            set(s)
-            if s == .needsDownload, startDownload { beginDownload() }
-            if s == .downloading, startDownload { beginDownload() }
-        } else {
-            set(Recognizer15.status(locale: Locale.current))
-        }
+        var analyzer: SpeechStatus?
+        if #available(macOS 26.0, *) { analyzer = await Analyzer26.status(locale: Locale.current) }
+        let (b, s) = Self.choose(analyzer: analyzer) { Recognizer15.status(locale: Locale.current) }
+        backend = b
+        set(s)
+        if b == .analyzer, s == .needsDownload || s == .downloading, startDownload { beginDownload() }
     }
 
     /// Asks macOS for Apple's speech model (macOS does the download, not Heresay).
     func beginDownload() {
-        guard #available(macOS 26.0, *), download == nil else { return }
+        guard #available(macOS 26.0, *), backend == .analyzer, download == nil else { return }
         set(.downloading, 0)
         download = Task {
             let ok = await Analyzer26.install(locale: Locale.current) { fraction in
@@ -113,7 +123,7 @@ final class SpeechService {
         let tag = locale.identifier(.bcp47)
         switch status {
         case .ready:
-            if #available(macOS 26.0, *) { return await Analyzer26.transcribe(url, locale: locale) }
+            if backend == .analyzer, #available(macOS 26.0, *) { return await Analyzer26.transcribe(url, locale: locale) }
             return await Recognizer15.transcribe(url, locale: locale, allowPrompt: allowPrompts)
         case .needsDownload, .downloading:
             return Transcript(text: nil, engine: "SpeechTranscriber", locale: tag, error: .noModel)

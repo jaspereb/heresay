@@ -24,13 +24,13 @@ public final class PageTexts: @unchecked Sendable {
 
     public var count: Int { pages.count }
 
-    /// The text of 1-based `page`.
-    public func text(_ page: Int) -> String { pages[page - 1] }
+    /// The text of 1-based `page`, or "" for a page the PDF doesn't have.
+    public func text(_ page: Int) -> String { page >= 1 && page <= pages.count ? pages[page - 1] : "" }
 
     public func tier1(_ page: Int) -> NormalizedText {
         lock.withLock {
             if let t = t1[page] { return t }
-            let t = Normalizer.tier1(pages[page - 1])
+            let t = Normalizer.tier1(text(page))
             t1[page] = t
             return t
         }
@@ -39,7 +39,7 @@ public final class PageTexts: @unchecked Sendable {
     public func tier2(_ page: Int) -> NormalizedText {
         lock.withLock {
             if let t = t2[page] { return t }
-            let t = Normalizer.tier2(pages[page - 1])
+            let t = Normalizer.tier2(text(page))
             t2[page] = t
             return t
         }
@@ -63,6 +63,7 @@ public final class PageTexts: @unchecked Sendable {
     }
 
     /// Finds `quote` on 1-based `page` (PROTOCOL.md §9.2). `hint` is the note's context span on that page, if any.
+    /// A page the PDF doesn't have holds no text, so the quote is not found there.
     public func find(quote: String, page: Int, hint: Range<Int>?) -> QuoteResult {
         let q1 = Normalizer.tier1(quote)
         guard q1.codePointCount >= ProtocolLimits.quoteMinCodePoints else { return .tooShort }

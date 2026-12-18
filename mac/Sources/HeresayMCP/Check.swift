@@ -131,6 +131,10 @@ enum Check {
         return Outcome(lines: sorted, code: 1)
     }
 
+    /// One line, safe for a terminal: lines quote agent.json and the PDF, so control characters (an escape
+    /// sequence, a line break) become spaces.
+    static func printable(_ line: String) -> String { clean(line).replacingOccurrences(of: "\n", with: " ") }
+
     static func with(_ p: AgentProblem, _ message: String) -> AgentProblem {
         var q = p
         q.message = message

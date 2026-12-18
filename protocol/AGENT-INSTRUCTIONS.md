@@ -19,7 +19,7 @@ Only `agent.json` is yours. Never change other files, never touch `history/`, ne
 - `agent.json`: rewrite the whole file each time, keeping everything you wrote before. Set `round` to `round.n` and fill in `agent` (your name, the source file, the build command).
 
 After every write, run this and fix everything it prints:
-`"{{helperPath}}" check "{{folderPath}}"`
+`'{{helperPath}}' check '{{folderPath}}'`
 
 ## Step "answer"
 Reply to every sent note, with `"note": <number>` and `"rev": <its sentRev>`:

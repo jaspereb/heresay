@@ -1,5 +1,6 @@
 // Backup and restore (ARCHITECTURE §4 "Backup"): the folder, minus crops/, mirrored to
-// ~/Library/Application Support/Heresay/Backups/<review id>/. An agent's build that deletes the folder
+// ~/Library/Application Support/Heresay/Backups/<review id>-<folder key>/ (the key is the first 8 hex of the SHA-256
+// of the folder's path, so two copies of one review keep apart). An agent's build that deletes the folder
 // (`rm -rf out/`) loses nothing: the poller puts it back.
 import Foundation
 
@@ -18,7 +19,7 @@ extension ReviewFolder {
     public func backup() throws {
         do {
             guard SafeFile.kind(url(.notes)) == .file else { return }
-            let dest = backupURL
+            guard let dest = backupURL else { throw ReviewError(.invalid, "bad review id") }
             try SafeFile.makeFolders(dest)
             let recordURL = dest.appendingPathComponent(Self.backupRecord)
             var record = Self.readRecord(recordURL)
@@ -54,8 +55,8 @@ extension ReviewFolder {
     /// PDF's own folder is gone too (a build that deleted `out/`): call again once it is back.
     public func restoreFromBackup() -> Bool {
         let parent = folderURL.deletingLastPathComponent()
-        guard SafeFile.kind(parent) == .folder, SafeFile.kind(backupURL) == .folder else { return false }
-        return Self.restoreMissing(folder: folderURL, from: backupURL)
+        guard SafeFile.kind(parent) == .folder, let backup = backupURL, SafeFile.kind(backup) == .folder else { return false }
+        return Self.restoreMissing(folder: folderURL, from: backup)
     }
 
     /// Copies every file in `backup` that is missing from `folder`. True if anything was copied.
@@ -77,11 +78,14 @@ extension ReviewFolder {
         return restored
     }
 
-    /// The backup whose record says it came from `folder`, if any.
+    /// The backup made from `folder`: its name ends in the folder's key and its record names the folder.
     static func backupFor(folder: URL, paths: HeresayPaths) -> URL? {
-        let ids = (try? FileManager.default.contentsOfDirectory(atPath: paths.backups.path)) ?? []
-        for id in ids.sorted() where ProtocolID.matches(id, ProtocolID.review) {
-            let dir = paths.backup(reviewID: id)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: paths.backups.path)) ?? []
+        let key = "-" + HeresayPaths.folderKey(folder)
+        for name in names.sorted() where name.hasSuffix(key) {
+            let id = String(name.dropLast(key.count))
+            guard let dir = paths.backup(reviewID: id, folder: folder), dir.lastPathComponent == name,
+                  SafeFile.kind(dir) == .folder else { continue }
             if readRecord(dir.appendingPathComponent(backupRecord)).folder == folder.path { return dir }
         }
         return nil
@@ -118,11 +122,23 @@ extension ReviewFolder {
     }
 }
 
-/// Fills the AGENT-INSTRUCTIONS.md template (PROTOCOL.md §11).
+/// Fills the AGENT-INSTRUCTIONS.md template (PROTOCOL.md §11). The template puts `{{helperPath}}` and
+/// `{{folderPath}}` inside single quotes on a shell line, so each `'` in them becomes `'\''`: a file name such as
+/// `$(rm -rf ~).pdf` stays a name when the agent runs the line. `{{pdfName}}` sits in a code span, so control
+/// characters (a line break could start new instructions) and backticks become spaces.
 public enum AgentInstructions {
     public static func fill(_ template: String, pdfName: String, helperPath: String, folderPath: String) -> String {
-        template.replacingOccurrences(of: "{{pdfName}}", with: pdfName)
-            .replacingOccurrences(of: "{{helperPath}}", with: helperPath)
-            .replacingOccurrences(of: "{{folderPath}}", with: folderPath)
+        template.replacingOccurrences(of: "{{pdfName}}", with: inline(pdfName))
+            .replacingOccurrences(of: "{{helperPath}}", with: shellSingleQuoted(helperPath))
+            .replacingOccurrences(of: "{{folderPath}}", with: shellSingleQuoted(folderPath))
+    }
+
+    /// The inside of a single-quoted shell word: `'` becomes `'\''`.
+    public static func shellSingleQuoted(_ s: String) -> String { s.replacingOccurrences(of: "'", with: #"'\''"#) }
+
+    static func inline(_ s: String) -> String {
+        String(String.UnicodeScalarView(s.unicodeScalars.map { u in
+            u == "`" || u.properties.generalCategory == .control ? " " : u
+        }))
     }
 }

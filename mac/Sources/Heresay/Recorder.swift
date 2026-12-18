@@ -258,7 +258,7 @@ protocol AudioSource: AnyObject {
 final class MicSource: AudioSource {
     private var engine = AVAudioEngine()
     private var sink: TakeSink?
-    private var observer: NSObjectProtocol?
+    private let observer = SingleObserver()
     var onRouteChange: ((Bool) -> Void)?
 
     var isRunning: Bool { engine.isRunning }
@@ -268,10 +268,13 @@ final class MicSource: AudioSource {
     func start(sink: TakeSink) throws {
         self.sink = sink
         try startEngine()
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
-                                                          queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.routeChanged() }
-        }
+        watchEngine()
+    }
+
+    /// Listens for the current engine's configuration changes, replacing any earlier listener: two would restart the
+    /// engine twice for one change.
+    private func watchEngine() {
+        observer.watch(.AVAudioEngineConfigurationChange, object: engine) { [weak self] in self?.routeChanged() }
     }
 
     private func startEngine() throws {
@@ -297,11 +300,7 @@ final class MicSource: AudioSource {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         engine = AVAudioEngine()
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
-                                                          queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.routeChanged() }
-        }
+        watchEngine()
         do {
             try startEngine()
             onRouteChange?(true)
@@ -311,11 +310,33 @@ final class MicSource: AudioSource {
     }
 
     func stop() {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = nil
+        observer.stop()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         sink = nil
+    }
+}
+
+/// One notification listener at a time: `watch` removes the one before.
+@MainActor
+final class SingleObserver {
+    private let center: NotificationCenter
+    private var token: NSObjectProtocol?
+
+    init(center: NotificationCenter = .default) { self.center = center }
+
+    var isWatching: Bool { token != nil }
+
+    func watch(_ name: Notification.Name, object: AnyObject?, _ handler: @escaping @MainActor () -> Void) {
+        stop()
+        token = center.addObserver(forName: name, object: object, queue: .main) { _ in
+            MainActor.assumeIsolated { handler() }
+        }
+    }
+
+    func stop() {
+        if let token { center.removeObserver(token) }
+        token = nil
     }
 }
 

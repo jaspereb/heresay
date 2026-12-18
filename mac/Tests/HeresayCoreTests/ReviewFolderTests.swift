@@ -28,7 +28,7 @@ final class Sandbox {
     var pdf: URL { root.appendingPathComponent("docs/riverbend.pdf") }
     var folder: URL { root.appendingPathComponent("docs/riverbend.heresay", isDirectory: true) }
     var options: ReviewFolder.Options {
-        ReviewFolder.Options(paths: paths, instructionsTemplate: "Notes on {{pdfName}}: run \"{{helperPath}}\" check \"{{folderPath}}\"",
+        ReviewFolder.Options(paths: paths, instructionsTemplate: "Notes on {{pdfName}}: run '{{helperPath}}' check '{{folderPath}}'",
                              helperPath: "/Applications/Heresay.app/Contents/MacOS/heresay-mcp")
     }
 
@@ -80,7 +80,7 @@ func expectError(_ code: ReviewError.Code, _ body: () throws -> Void, sourceLoca
         #expect(mode(s.folder.appendingPathComponent("notes.json")) == 0o600)
         #expect(try String(contentsOf: s.folder.appendingPathComponent(".gitignore"), encoding: .utf8) == "*\n")
         let instructions = try String(contentsOf: s.folder.appendingPathComponent("AGENT-INSTRUCTIONS.md"), encoding: .utf8)
-        #expect(instructions == "Notes on riverbend.pdf: run \"/Applications/Heresay.app/Contents/MacOS/heresay-mcp\" check \"\(s.folder.path)\"")
+        #expect(instructions == "Notes on riverbend.pdf: run '/Applications/Heresay.app/Contents/MacOS/heresay-mcp' check '\(s.folder.path)'")
         #expect(try rf.read(.text) == nil && rf.read(.agent) == nil)
     }
 
@@ -119,7 +119,7 @@ func expectError(_ code: ReviewError.Code, _ body: () throws -> Void, sourceLoca
         #expect((notes["review"] as? [String: Any])?["pdf"] as? String == s.pdf.path)
         // Found again, and the folder resolves to the PDF.
         #expect(try s.open().folderURL == rf.folderURL)
-        #expect(try ReviewFolder.pdf(forFolder: rf.folderURL).path == s.pdf.path)
+        #expect(try ReviewFolder.pdf(forFolder: rf.folderURL, paths: s.paths).path == s.pdf.path)
     }
 
     @Test func refusesMissingFilesAndHistoryCopies() throws {
@@ -415,7 +415,7 @@ final class ErrorBox: @unchecked Sendable { var error: Error? }
         let s = try Sandbox(withReview: true)
         let rf = try s.open()
         try rf.backup()
-        let backup = s.paths.backup(reviewID: "h-7rvb2k4q")
+        let backup = s.paths.backup(reviewID: "h-7rvb2k4q", folder: s.folder)!
         #expect(SafeFile.kind(backup.appendingPathComponent("notes.json")) == .file)
         #expect(SafeFile.kind(backup.appendingPathComponent("audio/n-d4te1c2m-1.m4a")) == .file)
         #expect(SafeFile.kind(backup.appendingPathComponent("history/round-1/document.pdf")) == .file)
@@ -446,7 +446,7 @@ final class ErrorBox: @unchecked Sendable { var error: Error? }
         let s = try Sandbox(withReview: true)
         let rf = try s.open()
         try rf.backup()
-        let backup = s.paths.backup(reviewID: "h-7rvb2k4q")
+        let backup = s.paths.backup(reviewID: "h-7rvb2k4q", folder: s.folder)!
         try FileManager.default.removeItem(at: s.folder.appendingPathComponent("agent.json"))
         try rf.backup()
         #expect(SafeFile.kind(backup.appendingPathComponent("agent.json")) == .missing)

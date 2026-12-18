@@ -13,7 +13,7 @@ enum MCPCommand {
         case "check":
             guard args.count == 2 else { return ("", "Usage: heresay-mcp check <folder or pdf>\n", 2) }
             let outcome = Check.run(args[1])
-            return (outcome.lines.joined(separator: "\n") + "\n", "", outcome.code)
+            return (outcome.lines.map(Check.printable).joined(separator: "\n") + "\n", "", outcome.code)
         case "--help", "-h":
             return (usage, "", 0)
         default:

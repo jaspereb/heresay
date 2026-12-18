@@ -29,7 +29,7 @@ public struct HeresayPaths: Equatable, Sendable {
 
     /// Review folders for PDFs whose own folder can't be written.
     public var reviews: URL { appSupport.appendingPathComponent("Reviews", isDirectory: true) }
-    /// One mirror per review id.
+    /// One mirror per review folder.
     public var backups: URL { appSupport.appendingPathComponent("Backups", isDirectory: true) }
     /// The first-run sample.
     public var sample: URL { appSupport.appendingPathComponent("Sample", isDirectory: true) }
@@ -41,8 +41,21 @@ public struct HeresayPaths: Equatable, Sendable {
         return reviews.appendingPathComponent("\(ReviewFolder.stem(of: pdf))-\(hash).heresay", isDirectory: true)
     }
 
-    /// The backup of one review.
-    public func backup(reviewID: String) -> URL { backups.appendingPathComponent(reviewID, isDirectory: true) }
+    /// The backup of one review folder: `Backups/<review id>-<first 8 hex of SHA-256 of the folder's path>`, so two
+    /// copies of one review never share a backup. nil unless `reviewID` is a review id: it comes from a file anyone
+    /// can write, and must never become a path.
+    public func backup(reviewID: String, folder: URL) -> URL? {
+        guard ProtocolID.matches(reviewID, ProtocolID.review) else { return nil }
+        return backups.appendingPathComponent("\(reviewID)-\(Self.folderKey(folder))", isDirectory: true)
+    }
+
+    static func folderKey(_ folder: URL) -> String { String(SafeFile.sha256(Data(folder.path.utf8)).prefix(8)) }
+
+    /// True when `folder` is inside `reviews` (a fallback folder).
+    public func isInReviews(_ folder: URL) -> Bool {
+        let base = SafeFile.realPath(reviews.path) ?? reviews.path
+        return folder.path.hasPrefix(base + "/") || folder.path.hasPrefix(reviews.path + "/")
+    }
 }
 
 // MARK: - Errors
@@ -130,6 +143,9 @@ public final class ReviewFolder: @unchecked Sendable {
     public let options: Options
 
     private let lock = NSLock()
+    /// Held across every check-then-write of notes.json, text.json and crops, and across a whole round start, so a
+    /// save can never land after the swap (shared by every `ReviewFolder` of one folder).
+    private let writeLock: NSLock
     private var _reviewID: String
     private var _round: Int
     private var _roundSha: String
@@ -148,14 +164,31 @@ public final class ReviewFolder: @unchecked Sendable {
     public var isReadOnly: Bool { lock.withLock { _readOnly } }
     /// `history/round-N/document.pdf`: what `/doc/current.pdf` serves.
     public var currentPDFURL: URL { historyFolder(round).appendingPathComponent("document.pdf") }
-    /// `~/Library/Application Support/Heresay/Backups/<review id>/`.
-    public var backupURL: URL { options.paths.backup(reviewID: reviewID) }
+    /// `~/Library/Application Support/Heresay/Backups/<review id>-<folder key>/` (nil only for a bad review id, which
+    /// `open` already refuses).
+    public var backupURL: URL? { options.paths.backup(reviewID: reviewID, folder: folderURL) }
+    /// Set when `open` found notes.json broken and put back the backup's copy: the broken file's new name, such as
+    /// `notes.broken-20261218-101500.json`.
+    public private(set) var restoredBrokenNotes: String?
     /// The cloud service that syncs the PDF's folder ("iCloud Drive", "Dropbox", "Google Drive", "OneDrive"), or nil.
     public var syncService: String? { Self.syncService(for: pdfURL) }
 
     private init(pdf: URL, folder: URL, fallback: Bool, options: Options, notes: NotesFile, readOnly: Bool) {
         self.pdfURL = pdf; self.folderURL = folder; self.isFallback = fallback; self.options = options
+        writeLock = Self.writeLock(for: folder)
         _reviewID = notes.review.id; _round = notes.round.n; _roundSha = notes.round.pdfSha256; _readOnly = readOnly
+    }
+
+    private static let writeLocks = NSLock()
+    nonisolated(unsafe) private static var writeLockByFolder: [String: NSLock] = [:]
+
+    private static func writeLock(for folder: URL) -> NSLock {
+        writeLocks.withLock {
+            if let l = writeLockByFolder[folder.path] { return l }
+            let l = NSLock()
+            writeLockByFolder[folder.path] = l
+            return l
+        }
     }
 
     // MARK: Opening
@@ -190,27 +223,33 @@ public final class ReviewFolder: @unchecked Sendable {
     }
 
     /// The PDF a `.heresay` folder belongs to, from its notes.json `review.pdf`.
-    public static func pdf(forFolder folder: URL) throws -> URL {
+    public static func pdf(forFolder folder: URL, paths: HeresayPaths) throws -> URL {
         guard let data = try SafeFile.read(folder.appendingPathComponent("notes.json"), maxBytes: ProtocolLimits.jsonBytes),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let review = obj["review"] as? [String: Any], let pdf = review["pdf"] as? String else {
             throw ReviewError(.notFound, "\(folder.lastPathComponent) has no notes.json that names its PDF")
         }
-        return try resolvePDFReference(pdf, folder: folder)
+        return try resolvePDFReference(pdf, folder: folder, paths: paths)
     }
 
-    /// `"../<name>.pdf"` relative to the folder, or an absolute path (fallback folders). Nothing else is accepted.
-    public static func resolvePDFReference(_ ref: String, folder: URL) throws -> URL {
+    /// `"../<name>.pdf"` relative to the folder, or, only for a fallback folder in `paths.reviews`, the PDF's absolute
+    /// path. Nothing else is accepted: notes.json may come from anyone, and the PDF it names is read, hashed and, on
+    /// "Use as new version", replaced.
+    public static func resolvePDFReference(_ ref: String, folder: URL, paths: HeresayPaths) throws -> URL {
+        let bad = ReviewError(.invalid, "review.pdf must be \"../<name>.pdf\", or the PDF's absolute path for a folder in Heresay's Reviews folder")
+        guard ref.lowercased().hasSuffix(".pdf") else { throw bad }
         if ref.hasPrefix("/") {
+            guard paths.isInReviews(folder) else { throw bad }
             // Not standardised: that would turn /private/var/… into /var/…, which is no longer the real path.
             return URL(fileURLWithPath: ref)
         }
         let name = String(ref.dropFirst(3))
-        guard ref.hasPrefix("../"), !name.isEmpty, !name.contains("/"), name != "..", name != "." else {
-            throw ReviewError(.invalid, "review.pdf must be \"../<name>.pdf\" or an absolute path")
-        }
+        guard ref.hasPrefix("../"), !name.isEmpty, !name.contains("/") else { throw bad }
         return folder.deletingLastPathComponent().appendingPathComponent(name)
     }
+
+    /// What `review.pdf` says for `pdf` in `folder`: `"../<name>"` beside it, its absolute path in a fallback folder.
+    static func pdfReference(_ pdf: URL, fallback: Bool) -> String { fallback ? pdf.path : "../\(pdf.lastPathComponent)" }
 
     /// The PDF's name without `.pdf` (any case).
     public static func stem(of pdf: URL) -> String {
@@ -258,6 +297,8 @@ public final class ReviewFolder: @unchecked Sendable {
     /// (`E_INVALID`) and `round.pdfSha256` the current copy's hash (`E_HASH`). For text, `pdfSha256` must be the
     /// current copy's hash (`E_HASH`).
     public func write(_ file: ReviewFile, json: String) throws {
+        writeLock.lock()
+        defer { writeLock.unlock() }
         do {
             try checkWritable()
             let data = Data(json.utf8)
@@ -283,6 +324,8 @@ public final class ReviewFolder: @unchecked Sendable {
     /// `file.writeCrop`: saves `crops/<note id>.png`. The id must match its pattern, the base64 must be at most 3 MB
     /// and decode to a PNG of at most 2 MB (`E_INVALID`, `E_TOO_LARGE`).
     public func writeCrop(noteID: String, pngBase64: String) throws {
+        writeLock.lock()
+        defer { writeLock.unlock() }
         do {
             try checkWritable()
             guard ProtocolID.matches(noteID, ProtocolID.note) else { throw ReviewError(.invalid, "bad note id") }
@@ -311,6 +354,8 @@ public final class ReviewFolder: @unchecked Sendable {
     /// AGENT-INSTRUCTIONS.md and `.gitignore`. An interrupted start is finished the next time the folder opens.
     /// The caller refuses while recording (`E_RECORDING` is the app's) and backs up afterwards.
     public func startRound(notes notesJSON: String, text textJSON: String) throws {
+        writeLock.lock()
+        defer { writeLock.unlock() }
         do {
             try checkWritable()
             let from = round
@@ -474,8 +519,8 @@ public final class ReviewFolder: @unchecked Sendable {
         switch SafeFile.kind(target) {
         case .folder:
             guard target.pathExtension == "heresay" else { throw ReviewError(.notFound, "\(target.lastPathComponent) is not a PDF") }
-            let pdf = try pdf(forFolder: target)
-            let fallback = target.path.hasPrefix(paths.reviews.path + "/")
+            let pdf = try pdf(forFolder: target, paths: paths)
+            let fallback = paths.isInReviews(target)
             let realPDF = SafeFile.realPath(pdf.path).map { URL(fileURLWithPath: $0) } ?? pdf
             guard SafeFile.kind(realPDF) == .file else { throw ReviewError(.notFound, "\(pdf.lastPathComponent) doesn't exist") }
             return (realPDF, (target, fallback))
@@ -498,7 +543,18 @@ public final class ReviewFolder: @unchecked Sendable {
             // An agent's build or a sync deleted notes.json: put back what the backup has.
             _ = restoreMissing(folder: folder, from: backupFor(folder: folder, paths: options.paths))
         }
-        let (notes, format) = try readNotes(folder: folder)
+        var brokenNotes: String?
+        let (notes, format): (NotesFile, Int)
+        do {
+            (notes, format) = try readNotes(folder: folder)
+        } catch let e as ReviewError where e.code == .invalid {
+            // notes.json is damaged: keep it aside and put back the backup's copy, if there is one that reads.
+            guard let aside = restoreBrokenNotes(folder: folder, paths: options.paths) else {
+                throw ReviewError(.invalid, "notes.json is damaged and there is no backup of it")
+            }
+            brokenNotes = aside
+            (notes, format) = try readNotes(folder: folder)
+        }
         let readOnly = format > ProtocolFormat.current
         if !readOnly, SafeFile.kind(next) != .missing {
             // A round start that stopped half way.
@@ -509,9 +565,53 @@ public final class ReviewFolder: @unchecked Sendable {
             }
             SafeFile.remove(next) // staging never finished, so the old round is intact
         }
+        if !readOnly {
+            // The PDF and its folder were renamed together: point review.pdf at the PDF again, or agents are refused.
+            let natural = fallback ? options.paths.fallbackFolder(forPDF: pdf) : besideFolder(for: pdf)
+            let ref = pdfReference(pdf, fallback: fallback)
+            if natural.path == folder.path, notes.review.pdf != ref {
+                writeLock(for: folder).withLock { updatePDFReference(folder: folder, to: ref) }
+            }
+        }
         let rf = ReviewFolder(pdf: pdf, folder: folder, fallback: fallback, options: options, notes: notes, readOnly: readOnly)
+        rf.restoredBrokenNotes = brokenNotes
         if !readOnly { try rf.writeFolderFiles() }
         return rf
+    }
+
+    /// Rewrites notes.json's `review.pdf`, changing nothing else. Leaves a file that doesn't pass the strict checks
+    /// alone.
+    private static func updatePDFReference(folder: URL, to ref: String) {
+        let url = folder.appendingPathComponent("notes.json")
+        guard let data = try? SafeFile.read(url, maxBytes: ProtocolLimits.jsonBytes),
+              var notes = try? ProtocolValidation.notes(data) else { return }
+        notes.review.pdf = ref
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard let out = try? encoder.encode(notes), (try? ProtocolValidation.notes(out)) != nil else { return }
+        try? SafeFile.write(out, to: url)
+    }
+
+    /// Moves a damaged notes.json aside as `notes.broken-<UTC time>.json` and copies the backup's notes.json in, when
+    /// the backup has one that reads. Returns the damaged file's new name, or nil (then nothing was changed).
+    private static func restoreBrokenNotes(folder: URL, paths: HeresayPaths) -> String? {
+        guard let backup = backupFor(folder: folder, paths: paths) else { return nil }
+        let saved = backup.appendingPathComponent("notes.json")
+        guard let data = try? SafeFile.read(saved, maxBytes: ProtocolLimits.jsonBytes), (try? decodeNotes(data)) != nil else {
+            return nil
+        }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        let aside = "notes.broken-\(f.string(from: Date())).json"
+        do {
+            try SafeFile.move(folder.appendingPathComponent("notes.json"), to: folder.appendingPathComponent(aside))
+            try SafeFile.copy(saved, to: folder.appendingPathComponent("notes.json"))
+        } catch {
+            return nil
+        }
+        return aside
     }
 
     private static func create(pdf: URL, options: Options) throws -> ReviewFolder {
@@ -541,7 +641,7 @@ public final class ReviewFolder: @unchecked Sendable {
             let copy = round1.appendingPathComponent("document.pdf")
             try SafeFile.copy(pdf, to: copy)
             let sha = try SafeFile.sha256(copy)
-            let ref = fallback ? pdf.path : "../\(pdf.lastPathComponent)"
+            let ref = pdfReference(pdf, fallback: fallback)
             let notes = NotesFile(app: options.appName, review: .init(id: newReviewID(), pdf: ref),
                                   round: .init(n: 1, pdfSha256: sha), send: nil, nextNumber: 1, notes: [])
             let rf = ReviewFolder(pdf: pdf, folder: folder, fallback: fallback, options: options, notes: notes, readOnly: false)
@@ -565,16 +665,26 @@ public final class ReviewFolder: @unchecked Sendable {
             data = try SafeFile.read(folder.appendingPathComponent(".next/notes.json"), maxBytes: ProtocolLimits.jsonBytes)
         }
         guard let data else { throw ReviewError(.notFound, "\(folder.lastPathComponent) has no notes.json") }
+        return try decodeNotes(data)
+    }
+
+    /// Decodes notes.json leniently. Its review id must be a review id: it becomes the name of the backup folder.
+    private static func decodeNotes(_ data: Data) throws -> (file: NotesFile, format: Int) {
         let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         let format = (obj?["format"] as? Int) ?? 0
+        let notes: NotesFile
         do {
-            return (try JSONDecoder().decode(NotesFile.self, from: data), format)
+            notes = try JSONDecoder().decode(NotesFile.self, from: data)
         } catch {
             if format > ProtocolFormat.current {
                 throw ReviewError(.readOnly, "these notes are from a newer Heresay; update Heresay to open them")
             }
             throw ReviewError(.invalid, "notes.json can't be read")
         }
+        guard ProtocolID.matches(notes.review.id, ProtocolID.review) else {
+            throw ReviewError(.invalid, "notes.json has a bad review id")
+        }
+        return (notes, format)
     }
 
     /// Writes `.gitignore` ("*") and AGENT-INSTRUCTIONS.md when they are missing or out of date.

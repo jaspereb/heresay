@@ -190,11 +190,13 @@ writeFileSync(join(folder, 'notes.json'), json(notes));
 writeFileSync(join(folder, 'agent.json'), json(agent));
 writeFileSync(join(folder, 'text.json'), json(textJson));
 copyFileSync(pdfPath, join(folder, 'history/round-1/document.pdf'));
+// Filled as the app fills it (PROTOCOL.md §11): the paths sit inside single quotes, so each ' becomes '\''.
+const shellQuoted = (s) => s.replaceAll("'", "'\\''");
 const template = readFileSync(join(root, 'protocol/AGENT-INSTRUCTIONS.md'), 'utf8');
 writeFileSync(join(folder, 'AGENT-INSTRUCTIONS.md'), template
   .replaceAll('{{pdfName}}', 'riverbend.pdf')
-  .replaceAll('{{helperPath}}', '/Applications/Heresay.app/Contents/MacOS/heresay-mcp')
-  .replaceAll('{{folderPath}}', '/Volumes/Example/Grants/riverbend.heresay'));
+  .replaceAll('{{helperPath}}', shellQuoted('/Applications/Heresay.app/Contents/MacOS/heresay-mcp'))
+  .replaceAll('{{folderPath}}', shellQuoted('/Volumes/Example/Grants/riverbend.heresay')));
 
 // ---------- 6. Crops (PROTOCOL.md §9.5): rendered 1,000 px wide, pin or box in blue ----------
 const BLUE = '#0B63CE';

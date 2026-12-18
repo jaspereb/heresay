@@ -39,7 +39,7 @@ final class SelfTest {
         }
         print("selftest: \(code == 0 ? "PASSED" : "FAILED") (\(results.filter(\.1).count)/\(results.count) checks)")
         fflush(stdout)
-        for w in app.windows { w.session?.close() }
+        for w in app.windows { w.session?.close(terminating: true) }
         if let work { try? FileManager.default.removeItem(at: work) }
         app.cleanUpTemp()
         exit(code)
@@ -146,11 +146,12 @@ final class SelfTest {
         check("the recording is private (0600)", mode == 0o600, String(mode, radix: 8))
 
         // 5. The backup catches up (debounced 2 s).
-        let backupNotes = session.folder.backupURL.appendingPathComponent("notes.json")
+        let backup = session.folder.backupURL ?? URL(fileURLWithPath: "/nonexistent")
+        let backupNotes = backup.appendingPathComponent("notes.json")
         var backedUp = false
         for _ in 0..<60 {
             if let d = try? Data(contentsOf: backupNotes), String(decoding: d, as: UTF8.self).contains(noteId),
-               fm.fileExists(atPath: session.folder.backupURL.appendingPathComponent("audio/\(audioId).m4a").path) {
+               fm.fileExists(atPath: backup.appendingPathComponent("audio/\(audioId).m4a").path) {
                 backedUp = true
                 break
             }

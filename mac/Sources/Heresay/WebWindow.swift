@@ -206,10 +206,25 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
     }
 
     /// The web content process died: load the page again from disk. The recorder is native, so a take carries on,
-    /// and the reloaded UI finds it in `doc.session`.
+    /// and the reloaded UI finds it in `doc.session`. A page that keeps crashing (more than 3 times a minute) is not
+    /// reloaded again: an endless loop would spin the CPU and hide the problem.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.load(URLRequest(url: Scheme.startURL))
+        if reloads.allow(at: Date()) {
+            webView.load(URLRequest(url: Scheme.startURL))
+            return
+        }
+        if testMode {
+            fputs("Heresay: the page keeps crashing; not reloading it again\n", stderr)
+            return
+        }
+        Task {
+            await showError("Heresay's window stopped working.",
+                            detail: "It crashed several times in a row. Your notes are saved. Close this window and open the PDF again.")
+        }
     }
+
+    let reloads = ReloadLimiter()
+    private var closing = false
 
     // MARK: No popups, no file pickers, no web media capture.
 
@@ -332,6 +347,9 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
         }
     }
 
+    /// An information sheet on this window (outside tests).
+    func showNotice(_ text: String, detail: String) async { await showError(text, detail: detail) }
+
     private func showError(_ text: String, detail: String = "") async {
         guard let window else { return }
         let alert = NSAlert()
@@ -399,7 +417,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
             await session.audioJobs.waitAll()
             session.close()
             let fm = FileManager.default
-            for url in [session.folder.folderURL, session.folder.backupURL] where fm.fileExists(atPath: url.path) {
+            for url in [session.folder.folderURL, session.folder.backupURL].compactMap({ $0 }) where fm.fileExists(atPath: url.path) {
                 try? fm.trashItem(at: url, resultingItemURL: nil)
             }
             self.session = nil
@@ -421,17 +439,44 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
         }
     }
 
-    // MARK: Closing: a take in progress is stopped and saved first.
+    // MARK: Closing: a take in progress is stopped and saved first, then the page saves what it still holds.
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if closeApproved { return true }
-        guard session?.isRecording == true else { return true }
+        guard session != nil else { return true }
+        guard !closing else { return false }
+        closing = true
         Task {
             await stopRecordingForClosing()
+            await flushPage()
             closeApproved = true
             window?.close()
         }
         return false
+    }
+
+    /// Asks the page to save what it hasn't yet (the field being typed in, a pending notes.json write), for at most
+    /// `timeout`. A page that doesn't answer (crashed, or busy) doesn't hold up closing or quitting.
+    func flushPage(timeout: Duration = .seconds(2)) async {
+        let webView = self.webView
+        await Self.waitAtMost(timeout) {
+            _ = try? await webView.callAsyncJavaScript("await window.__heresay?.flush?.()", contentWorld: .page)
+        }
+    }
+
+    /// Runs `work`, returning when it finishes or after `timeout`, whichever is first. `work` is not cancelled.
+    static func waitAtMost(_ timeout: Duration, _ work: @escaping @MainActor () async -> Void) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let once = Once()
+            Task { @MainActor in
+                await work()
+                once.run { c.resume() }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                once.run { c.resume() }
+            }
+        }
     }
 
     /// Stops this window's take, tells the UI (`recordingStopped`, reason `closing`) and gives it a moment to save.
@@ -475,5 +520,25 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
         }
         app?.cleanUpTemp()
         exit(state == "ready" ? 0 : 1)
+    }
+}
+
+/// Allows at most `limit` reloads in any `window` seconds.
+final class ReloadLimiter {
+    let limit: Int
+    let window: TimeInterval
+    private var times: [Date] = []
+
+    init(limit: Int = 3, window: TimeInterval = 60) {
+        self.limit = limit
+        self.window = window
+    }
+
+    /// True, and counts it, when one more reload at `now` keeps within the limit.
+    func allow(at now: Date) -> Bool {
+        times.removeAll { now.timeIntervalSince($0) >= window }
+        guard times.count < limit else { return false }
+        times.append(now)
+        return true
     }
 }

@@ -124,7 +124,7 @@ enum Access {
         if SafeFile.kind(real) == .folder {
             guard real.pathExtension == "heresay" else { throw ToolError("NOT_A_REVIEW", notAReview) }
             let notes = try readNotes(real)
-            guard let pdf = try? ReviewFolder.resolvePDFReference(notes.review.pdf, folder: real) else {
+            guard let pdf = try? ReviewFolder.resolvePDFReference(notes.review.pdf, folder: real, paths: paths) else {
                 throw ToolError("NOT_A_REVIEW", "notes.json doesn't name a PDF. " + notAReview)
             }
             let pdfReal = realOrParentReal(pdf)
@@ -139,7 +139,7 @@ enum Access {
             throw ToolError("NOT_A_REVIEW", "\(folder.lastPathComponent) is a symlink, so Heresay won't use it.")
         }
         let notes = try readNotes(folder)
-        guard let named = try? ReviewFolder.resolvePDFReference(notes.review.pdf, folder: folder),
+        guard let named = try? ReviewFolder.resolvePDFReference(notes.review.pdf, folder: folder, paths: paths),
               realOrParentReal(named).path == real.path else {
             throw ToolError("NOT_A_REVIEW", "The notes folder next to this PDF belongs to another PDF. " + notAReview)
         }
@@ -190,17 +190,27 @@ enum Access {
         guard obj["format"]?.int == ProtocolFormat.current, let notes = try? JSONDecoder().decode(NotesFile.self, from: data) else {
             throw ToolError("NOT_A_REVIEW", "notes.json can't be read. Ask the user to open the PDF in Heresay again.")
         }
+        // Note ids build paths (crops/<id>.png), so a note with any other id refuses the whole file. Heresay never
+        // writes one.
+        guard notes.notes.allSatisfy({ ProtocolID.matches($0.id, ProtocolID.note) }) else {
+            throw ToolError("NOT_A_REVIEW", "notes.json has a note with a bad id, so Heresay won't use it. Ask the user to open the PDF in Heresay again.")
+        }
         return notes
     }
 
-    /// Refuses a folder with a symlink anywhere in it.
-    static func checkNoSymlinks(_ folder: URL) throws {
+    /// The most entries `checkNoSymlinks` looks at. A bigger folder is refused rather than half checked.
+    static let maxEntries = 20_000
+
+    /// Refuses a folder with a symlink anywhere in it, or with more than `limit` entries.
+    static func checkNoSymlinks(_ folder: URL, limit: Int = maxEntries) throws {
         var stack = [folder]
         var seen = 0
         while let dir = stack.popLast() {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] {
                 seen += 1
-                if seen > 20_000 { return }
+                if seen > limit {
+                    throw ToolError("NOT_A_REVIEW", "The notes folder holds more than \(limit) files, so Heresay won't check or use it. Ask the user to tidy it up.")
+                }
                 let u = dir.appendingPathComponent(name)
                 switch SafeFile.kind(u) {
                 case .symlink:

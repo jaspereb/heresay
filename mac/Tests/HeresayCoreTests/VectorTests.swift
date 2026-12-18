@@ -67,8 +67,9 @@ enum Vectors {
         if let a = input["agent"]?.object {
             let doc = AgentDocument(json: a, lines: [:])
             if doc.round == input["round"]!.int! {
-                changes = doc.readableChanges
-                messages = doc.readableMessages
+                let index = doc.index(notes: [note])
+                changes = index.changes
+                messages = index.messages
                 finished = doc.finished
             }
         }

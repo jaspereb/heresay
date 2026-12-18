@@ -188,31 +188,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The app stays open with no windows, like a document app; the Dock icon opens a start window.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    /// ⌘Q while recording: stop and save each take (the UI gets `recordingStopped` and writes notes.json), wait a
-    /// moment for the conversions, then quit. A conversion that doesn't finish is redone at the next open.
+    /// ⌘Q: stop and save each take (the UI gets `recordingStopped` and writes notes.json), let each page save what
+    /// it still holds (at most 2 s), wait a moment for the conversions, then quit. A conversion that doesn't finish
+    /// is redone at the next open.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminating { return .terminateNow }
         let busy = windows.filter { $0.session?.isRecording == true || $0.session?.audioJobs.isIdle == false }
-        guard !busy.isEmpty else {
+        let pages = windows.filter { $0.session != nil }
+        guard !busy.isEmpty || !pages.isEmpty else {
             Recorder.shared.coolDownNow()
             return .terminateNow
         }
         terminating = true
         Task { @MainActor in
             for w in busy { await w.stopRecordingForClosing() }
+            let flushes = pages.map { w in Task { @MainActor in await w.flushPage() } }
+            for f in flushes { await f.value }
             let deadline = Date().addingTimeInterval(3)
             for w in busy {
                 while w.session?.audioJobs.isIdle == false, Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
             }
             Recorder.shared.coolDownNow()
-            for w in windows { w.session?.close() }
+            for w in windows { w.session?.close(terminating: true) }
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        for w in windows { w.session?.close() }
+        for w in windows { w.session?.close(terminating: true) }
         cleanUpTemp()
     }
 
@@ -252,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 return w
             }
             if SafeFile.kind(real) == .file, !Self.looksLikePDF(real) {
-                await showOpenError(name: url.lastPathComponent, tooLarge: false, window: preferred)
+                await showOpenError(name: url.lastPathComponent, code: .invalid, window: preferred, notes: false)
                 return nil
             }
             let options = env.folderOptions
@@ -263,7 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }.value
             switch result {
             case .failure(let e):
-                await showOpenError(name: url.lastPathComponent, tooLarge: e.code == .tooLarge, window: preferred)
+                await showOpenError(name: url.lastPathComponent, code: e.code, window: preferred, notes: e.code == .invalid)
                 return nil
             case .success(let folder):
                 // Opened twice at once (a double drop): keep the first window.
@@ -276,6 +280,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 let w = targetWindow(preferred)
                 w.load(session)
                 if !args.isTest { NSDocumentController.shared.noteNewRecentDocumentURL(folder.pdfURL) }
+                if let aside = folder.restoredBrokenNotes {
+                    let text = Self.restoredNotesMessage(pdfName: folder.pdfName, aside: aside)
+                    if args.isTest { fputs("Heresay: \(text.message) \(text.detail)\n", stderr) } else {
+                        Task { await w.showNotice(text.message, detail: text.detail) }
+                    }
+                }
                 return w
             }
         }
@@ -288,13 +298,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return head.range(of: Data("%PDF-".utf8)) != nil
     }
 
-    private func showOpenError(name: String, tooLarge: Bool, window: WebWindowController?) async {
-        let alert = NSAlert()
-        if tooLarge {
-            alert.messageText = "This PDF is too large for Heresay."
-        } else {
-            alert.messageText = "Heresay can't open \u{201C}\(name)\u{201D}. It may be damaged or password-protected."
+    /// What the open-error alert says. `notes`: the PDF is fine, but its notes.json is damaged (with no backup).
+    static func openErrorMessage(name: String, code: ReviewError.Code, notes: Bool) -> (message: String, detail: String) {
+        if code == .tooLarge { return ("This PDF is too large for Heresay.", "") }
+        if notes {
+            return ("Heresay can't read the notes for \u{201C}\(name)\u{201D}.",
+                    "The notes file in its notes folder is damaged, and there is no backup to put back. The PDF itself is fine.")
         }
+        return ("Heresay can't open \u{201C}\(name)\u{201D}. It may be damaged or password-protected.", "")
+    }
+
+    /// The notice after a damaged notes.json was replaced by its backup.
+    static func restoredNotesMessage(pdfName: String, aside: String) -> (message: String, detail: String) {
+        ("The notes for \u{201C}\(pdfName)\u{201D} were damaged, so Heresay put back their last backup.",
+         "The damaged file is kept in the notes folder as \(aside).")
+    }
+
+    private func showOpenError(name: String, code: ReviewError.Code, window: WebWindowController?, notes: Bool) async {
+        if args.isTest {
+            fputs("Heresay: can't open \(name) (\(code.rawValue))\n", stderr)
+            return
+        }
+        let text = Self.openErrorMessage(name: name, code: code, notes: notes)
+        let alert = NSAlert()
+        alert.messageText = text.message
+        alert.informativeText = text.detail
         alert.addButton(withTitle: "Choose another file")
         alert.addButton(withTitle: "Cancel")
         let response: NSApplication.ModalResponse
@@ -413,20 +441,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard response == .alertFirstButtonReturn else { return }
         do { try await moveToApplications() } catch {
             let fail = NSAlert()
-            fail.messageText = "Heresay couldn't move itself."
-            fail.informativeText = "Drag Heresay from the disk image into your Applications folder, then open it from there."
+            if (error as? BridgeError)?.text == Self.newerInstalledText {
+                fail.messageText = "A newer Heresay is already in your Applications folder."
+                fail.informativeText = "Open Heresay from your Applications folder."
+            } else {
+                fail.messageText = "Heresay couldn't move itself."
+                fail.informativeText = "Drag Heresay from the disk image into your Applications folder, then open it from there."
+            }
             fail.runModal()
         }
     }
 
-    /// `app.moveToApplications`: copy, open the copy with the same PDFs, quit.
-    func moveToApplications() async throws {
+    static let newerInstalledText = "a newer Heresay is already in Applications"
+
+    /// `app.moveToApplications`: copy, open the copy with the same PDFs, quit. Does nothing unless the app runs from
+    /// somewhere it should be moved from (a disk image, or translocated): the page can't make an installed app
+    /// replace itself.
+    func moveToApplications(location: AppLocation = .current,
+                            install: @escaping @Sendable (URL) throws -> URL = { try MoveToApplications.install(from: $0) }) async throws {
+        guard location.shouldOfferMove else { return }
         let docs = windows.compactMap { $0.session?.folder.pdfURL }
         for w in windows where w.session?.isRecording == true { await w.stopRecordingForClosing() }
-        let source = Bundle.main.bundleURL
+        let source = location.bundleURL
         let dest: URL
         do {
-            dest = try await Task.detached { try MoveToApplications.install(from: source) }.value
+            dest = try await Task.detached { try install(source) }.value
+        } catch MoveError.newerInstalled {
+            throw BridgeError(.io, Self.newerInstalledText)
         } catch {
             throw BridgeError(.io, "couldn't copy Heresay to Applications")
         }

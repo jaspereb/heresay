@@ -34,6 +34,14 @@ public struct AgentEntry<T: Sendable>: Sendable {
     }
 }
 
+/// agent.json's items that count, and why the others don't (`AgentDocument.index(notes:)`).
+public struct AgentIndex: Sendable {
+    /// In file order.
+    public var changes: [Change] = []
+    public var messages: [Message] = []
+    public var problems: [AgentProblem] = []
+}
+
 public struct AgentDocument: Sendable {
     /// The whole file, so it can be rewritten without losing keys the agent added.
     public private(set) var json: JSONObject
@@ -60,10 +68,6 @@ public struct AgentDocument: Sendable {
         }
         return out
     }
-
-    /// Changes whose shape is right and whose id is the first with that id (PROTOCOL.md §8: the first wins).
-    public var readableChanges: [Change] { firstOfEachID(changes) }
-    public var readableMessages: [Message] { firstOfEachID(messages) }
 
     /// A new, empty agent.json for `round`.
     public init(round: Int) {
@@ -147,28 +151,65 @@ public struct AgentDocument: Sendable {
 
     // MARK: Reading
 
-    func firstOfEachID<T>(_ entries: [AgentEntry<T>]) -> [T] {
+    /// The items that count for these notes, and why the others don't (PROTOCOL.md §6, §8). The same rules, in the
+    /// same order, as `indexAgent` in web/src/core/status.ts, tested by protocol/vectors/status.json:
+    /// 1. an item that isn't an object, or has a bad id, is skipped;
+    /// 2. the first item with an id claims it, even if it is bad for another reason; later ones are skipped;
+    /// 3. then the note must exist and `rev` must be 1 to its `sentRev`;
+    /// 4. then the item's own fields (blank text, an empty quote, limits);
+    /// 5. changes after the round's first 500 that count are skipped.
+    public func index(notes: [NoteFacts]) -> AgentIndex {
+        var out = AgentIndex()
         var seen = Set<String>()
-        var out: [T] = []
-        for e in entries {
-            guard let v = e.value, let id = e.id, seen.insert(id).inserted else { continue }
-            out.append(v)
-        }
-        return out
-    }
-
-    /// Problems with ids used twice (the later items are skipped).
-    public var duplicateProblems: [AgentProblem] {
-        var out: [AgentProblem] = []
-        for (list, label) in [(changes.map { ($0.id, $0.line, $0.value != nil) }, "change"),
-                              (messages.map { ($0.id, $0.line, $0.value != nil) }, "message")] {
-            var seen = Set<String>()
-            for (id, line, ok) in list {
-                guard let id, ok else { continue }
-                if !seen.insert(id).inserted {
-                    out.append(AgentProblem(line: line, item: "\(label) \(id)", message: "this id is used twice; give it a new one (only the first is used)"))
-                }
+        // As in TypeScript, a later note with the same number or id wins.
+        let byNumber = Dictionary(notes.map { ($0.number, $0) }, uniquingKeysWith: { _, last in last })
+        let byID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        func claim<T>(_ e: AgentEntry<T>, _ kind: String, _ value: JSON) -> NoteFacts? {
+            guard let id = e.id else {
+                out.problems.append(AgentProblem(line: e.line, item: e.label, message: e.problem ?? "can't be read"))
+                return nil
             }
+            guard seen.insert(id).inserted else {
+                out.problems.append(AgentProblem(line: e.line, item: "\(kind) \(id)", message: "this id is used twice; give it a new one (only the first is used)"))
+                return nil
+            }
+            guard let ref = Self.readNoteRef(value["note"]) else {
+                out.problems.append(AgentProblem(line: e.line, item: "\(kind) \(id)", message: "\"note\" must be the note's number or its id"))
+                return nil
+            }
+            let named: NoteFacts? = switch ref {
+            case .number(let n): byNumber[n]
+            case .id(let id): byID[id]
+            }
+            guard let note = named else {
+                out.problems.append(AgentProblem(line: e.line, item: "\(kind) \(id)", message: "there is no \(ref.label) in notes.json"))
+                return nil
+            }
+            guard let rev = value["rev"]?.int, rev >= 1, rev <= note.sentRev else {
+                let why = note.sentRev == 0 ? "note \(note.number) hasn't been sent to you yet"
+                    : "\"rev\" is \(value["rev"]?.int.map(String.init) ?? "not a whole number") but note \(note.number)'s sentRev is \(note.sentRev); use \(note.sentRev)"
+                out.problems.append(AgentProblem(line: e.line, item: "\(kind) \(id)", message: why))
+                return nil
+            }
+            guard e.value != nil else {
+                out.problems.append(AgentProblem(line: e.line, item: "\(kind) \(id)", message: e.problem ?? "can't be read"))
+                return nil
+            }
+            return note
+        }
+        let changeItems = json["changes"]?.array ?? []
+        for e in changes {
+            guard claim(e, "change", changeItems[e.index]) != nil, let c = e.value else { continue }
+            guard out.changes.count < ProtocolLimits.changesPerRound else {
+                out.problems.append(AgentProblem(line: e.line, item: "change \(c.id)", message: "this round already has \(ProtocolLimits.changesPerRound) changes, the most it can hold"))
+                continue
+            }
+            out.changes.append(c)
+        }
+        let messageItems = json["messages"]?.array ?? []
+        for e in messages {
+            guard claim(e, "message", messageItems[e.index]) != nil, let m = e.value else { continue }
+            out.messages.append(m)
         }
         return out
     }
@@ -267,7 +308,7 @@ public struct AgentDocument: Sendable {
         }
         let quote = o["quote"], replacement = o["replacement"], describe = o["describe"]
         var why: String?
-        if let w = o["why"] {
+        if let w = o["why"], !w.isNull {
             guard let s = w.string else { return (nil, "\"why\" must be text") }
             if let p = textProblem(s, "why", ProtocolLimits.text) { return (nil, p) }
             why = s
@@ -278,13 +319,14 @@ public struct AgentDocument: Sendable {
                 return (nil, "a text change needs both \"quote\" and \"replacement\" as text (\"\" deletes)")
             }
             guard page != nil else { return (nil, "a text change needs \"page\"") }
+            guard !qs.isEmpty else { return (nil, "\"quote\" must not be empty") }
             if let p = textProblem(qs, "quote", ProtocolLimits.text) { return (nil, p) }
             if let p = textProblem(rs, "replacement", ProtocolLimits.replacement) { return (nil, p) }
             return (Change(id: id, note: note, rev: rev, page: page, quote: qs, replacement: rs, why: why), nil)
         }
         if let d = describe {
-            guard replacement == nil else { return (nil, "a described change has no \"replacement\"; use quote and replacement for text") }
-            guard let ds = d.string, !ds.isEmpty else {
+            // A stray "replacement" is ignored, as web/src/core/status.ts does.
+            guard let ds = d.string, !isBlank(ds) else {
                 return (nil, "\"describe\" must say what to change")
             }
             if let p = textProblem(ds, "describe", ProtocolLimits.text) { return (nil, p) }
@@ -312,11 +354,21 @@ public struct AgentDocument: Sendable {
         guard let k = o["kind"]?.string, let kind = Message.Kind(rawValue: k) else {
             return (nil, "\"kind\" must be \"answer\", \"question\" or \"decline\"")
         }
-        guard let text = o["text"]?.string, !text.isEmpty else {
+        guard let text = o["text"]?.string, !isBlank(text) else {
             return (nil, "\"text\" must not be empty")
         }
         if let p = textProblem(text, "text", ProtocolLimits.text) { return (nil, p) }
         return (Message(id: id, note: note, rev: rev, kind: kind, text: text), nil)
+    }
+
+    /// True when `s` is empty after JavaScript's `trim()`: its White_Space and line terminators, and U+FEFF.
+    static func isBlank(_ s: String) -> Bool {
+        s.unicodeScalars.allSatisfy { u in
+            switch u.value {
+            case 0x09...0x0D, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: true
+            default: false
+            }
+        }
     }
 
     static func encode(_ c: Change) -> JSON {

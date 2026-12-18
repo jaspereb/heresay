@@ -126,15 +126,18 @@ public enum SafeFile {
         ok = true
     }
 
-    /// Copies a regular file atomically, cloning it on APFS. The copy gets `mode`.
+    /// Copies a regular file atomically, cloning it on APFS. The copy gets `mode` and no file flags: a clone keeps
+    /// Finder's Locked flag (`uchg`), which would stop the rename and every later change.
     public static func copy(_ src: URL, to dst: URL, mode: mode_t = 0o600) throws {
         guard kind(src) == .file else { throw FileIOError.notRegular(src.lastPathComponent) }
         let tmp = tempURL(for: dst)
         guard copyfile(src.path, tmp.path, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 else {
             let code = errno
+            lchflags(tmp.path, 0)
             unlink(tmp.path)
             throw FileIOError.posix("copy", path: src.lastPathComponent, code: code)
         }
+        lchflags(tmp.path, 0)
         chmod(tmp.path, mode)
         guard rename(tmp.path, dst.path) == 0 else {
             let code = errno
@@ -204,9 +207,16 @@ public enum SafeFile {
         return String(cString: p)
     }
 
-    /// Removes a file, or a folder and everything in it. Missing is fine.
+    /// Removes a file, or a folder and everything in it. Missing is fine. Locked files (Finder's Locked, `uchg`) are
+    /// unlocked first, so a half-made folder never stays behind.
     public static func remove(_ url: URL) {
-        try? FileManager.default.removeItem(at: url)
+        let fm = FileManager.default
+        if (try? fm.removeItem(at: url)) != nil || kind(url) == .missing { return }
+        lchflags(url.path, 0)
+        if kind(url) == .folder, let walker = fm.enumerator(atPath: url.path) {
+            for case let rel as String in walker { lchflags(url.appendingPathComponent(rel).path, 0) }
+        }
+        try? fm.removeItem(at: url)
     }
 
     static func hex<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 {

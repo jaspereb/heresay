@@ -7,19 +7,52 @@
   --card: #FFFFFF;
   --text: #1D1D1F;
   --text-secondary: #6E6E73;
+  --text-tertiary: #8E8E93;
   --separator: rgba(0, 0, 0, .09);
+  --separator-strong: rgba(0, 0, 0, .16);
+  --fill: rgba(0, 0, 0, .05);
+  --fill-strong: rgba(0, 0, 0, .08);
+  --hover: rgba(0, 0, 0, .04);
   --blue: #0B63CE;
   --blue-text: #0B63CE;
+  --blue-tint: rgba(11, 99, 206, .09);
+  --blue-tint-strong: rgba(11, 99, 206, .14);
+  --focus: rgba(11, 99, 206, .5);
   --red: #E0281F;
-  --red-text: #E0281F;
+  --red-text: #C9231B;
   --red-tint: rgba(224, 40, 31, .09);
   --amber-text: #A35200;
   --amber-dot: #F29D0B;
+  --amber-tint: rgba(242, 157, 11, .14);
   --green-text: #1B7F3B;
   --green-dot: #2DA44E;
+  --green-tint: rgba(27, 127, 59, .10);
+  --grey-pin: #8E8E93;
   --paper: #FFFFFF;
+  --ink: #1D1D1F;
+  --scrim: rgba(30, 30, 35, .24);
+  --shadow-page: 0 0 0 .5px rgba(0, 0, 0, .10), 0 2px 10px rgba(0, 0, 0, .07);
+  --shadow-pop: 0 0 0 .5px rgba(0, 0, 0, .14), 0 12px 32px rgba(0, 0, 0, .16), 0 2px 6px rgba(0, 0, 0, .06);
+  --shadow-sheet: 0 0 0 .5px rgba(0, 0, 0, .14), 0 30px 80px rgba(0, 0, 0, .25), 0 8px 24px rgba(0, 0, 0, .10);
   --font: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* SPEC §9 space, type and motion */
+  --toolbar-h: 52px;
+  --sidebar-w: 344px;
+  --capsule-h: 30px;
+  --r-key: 4px;
+  --r-button: 6px;
+  --r-field: 8px;
+  --r-card: 12px;
+  --r-sheet: 16px;
+  --t-hover: 120ms;
+  --t-sheet: 260ms;
+  --spring: cubic-bezier(.34, 1.56, .64, 1);
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --strike: 1.5px;
 }
+
 @media (prefers-color-scheme: dark) {
   :root {
     --canvas: #161618;
@@ -28,13 +61,42 @@
     --card: #2C2C2F;
     --text: #F2F2F5;
     --text-secondary: #A1A1A6;
+    --text-tertiary: #7C7C82;
     --separator: rgba(255, 255, 255, .09);
+    --separator-strong: rgba(255, 255, 255, .16);
+    --fill: rgba(255, 255, 255, .07);
+    --fill-strong: rgba(255, 255, 255, .11);
+    --hover: rgba(255, 255, 255, .05);
     --blue: #2370E0;
     --blue-text: #5AA1FF;
+    --blue-tint: rgba(90, 161, 255, .14);
+    --blue-tint-strong: rgba(90, 161, 255, .20);
+    --focus: rgba(90, 161, 255, .6);
     --red-text: #FF7A70;
     --amber-text: #FFB340;
     --amber-dot: #FFB340;
+    --amber-tint: rgba(255, 179, 64, .14);
     --green-text: #4CD07D;
     --green-dot: #4CD07D;
+    --green-tint: rgba(76, 208, 125, .13);
+    --grey-pin: #8E8E93;
+    --scrim: rgba(0, 0, 0, .45);
+    --shadow-page: 0 0 0 .5px rgba(255, 255, 255, .06), 0 4px 18px rgba(0, 0, 0, .45);
+    --shadow-pop: 0 0 0 .5px rgba(255, 255, 255, .13), 0 14px 36px rgba(0, 0, 0, .55);
+    --shadow-sheet: 0 0 0 .5px rgba(255, 255, 255, .14), 0 30px 80px rgba(0, 0, 0, .6);
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --separator: rgba(0, 0, 0, .28);
+    --text-secondary: #4A4A4F;
+    --strike: 2px;
+  }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root {
+    --separator: rgba(255, 255, 255, .3);
+    --text-secondary: #C7C7CC;
   }
 }

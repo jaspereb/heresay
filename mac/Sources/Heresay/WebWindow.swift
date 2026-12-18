@@ -93,6 +93,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.preferences.isElementFullscreenEnabled = false
+        config.preferences.tabFocusesLinks = true   // Tab reaches buttons and links, not only text fields (SPEC §8)
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: Bridge.name)
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
         let contentSize = size ?? NSSize(width: min(1280, screen.width - 80), height: min(860, screen.height - 60))

@@ -28,7 +28,25 @@ async function open(page: Page): Promise<void> {
 const row = (page: Page, text: string) => page.getByRole('listitem').filter({ hasText: text });
 /** The toast (the screen-reader announcer repeats the same words). */
 const toast = (page: Page, text: string) => page.getByText(text, { exact: false }).first();
-const pageText = (page: Page, n: number) => page.locator('.hs-page').nth(n - 1).locator('.textLayer');
+/** Collects every PDF the page loads, so a test can read the text of the version it is showing. */
+function trackPdfs(page: Page): string[] {
+  const urls: string[] = [];
+  page.on('request', (r) => { if (new URL(r.url()).pathname.endsWith('.pdf')) urls.push(r.url()); });
+  return urls;
+}
+/** The text of page `n` of the newest PDF the page loaded other than v1.pdf (the viewer only builds its own text layer
+ * where it draws redlines, so the test reads the file itself). */
+async function shownText(page: Page, pdfs: string[], n: number): Promise<string> {
+  const url = pdfs.filter((u) => !u.endsWith('/v1.pdf')).at(-1);
+  expect(url, 'version 2 was loaded').toBeTruthy();
+  const bytes = new Uint8Array(await (await page.request.get(url!)).body());
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = pdfjs.getDocument({ data: bytes, enableXfa: false });
+  try {
+    const tc = await (await (await task.promise).getPage(n)).getTextContent();
+    return tc.items.map((it) => ('str' in it ? it.str + (it.hasEOL ? ' ' : '') : '')).join('').replace(/\s+/g, ' ');
+  } finally { await task.destroy(); }
+}
 
 /** Opens a note's row (if closed) and accepts or rejects its open change with the buttons. */
 async function decide(page: Page, noteText: string, verdict: 'Accept' | 'Reject'): Promise<void> {
@@ -51,6 +69,7 @@ async function answerQuestion(page: Page, text: string): Promise<void> {
 test('the 60-second demo script runs end to end', async ({ page, baseURL }) => {
   test.setTimeout(60_000);
   const requests = watchRequests(page);
+  const pdfs = trackPdfs(page);
   const started = Date.now();
   await open(page);
 
@@ -98,8 +117,9 @@ test('the 60-second demo script runs end to end', async ({ page, baseURL }) => {
   await expect(toast(page, 'A new version is ready.')).toBeVisible({ timeout: 5_000 });
   await page.getByRole('button', { name: 'Start round 2' }).click();
   await expect(toast(page, 'Changes you accepted: 3 found')).toBeVisible({ timeout: 10_000 });
-  await expect(pageText(page, 1)).toContainText('Construction starts on 14 March 2027');
-  await expect(pageText(page, 1)).toContainText('Our 58 volunteers');
+  const v2 = await shownText(page, pdfs, 1);
+  expect(v2).toContain('Construction starts on 14 March 2027');
+  expect(v2).toContain('Our 58 volunteers');
 
   const end = page.getByRole('region', { name: 'That’s the whole loop.' });
   await expect(end).toBeVisible({ timeout: 5_000 });
@@ -111,6 +131,7 @@ test('the 60-second demo script runs end to end', async ({ page, baseURL }) => {
 });
 
 test('version 2 holds only the changes the visitor accepted', async ({ page }) => {
+  const pdfs = trackPdfs(page);
   await open(page);
   await page.getByTestId('send').click();
   await expect(toast(page, `${script.agent} replied:`)).toBeVisible({ timeout: 5_000 });
@@ -125,9 +146,10 @@ test('version 2 holds only the changes the visitor accepted', async ({ page }) =
   await expect(toast(page, 'A new version is ready.')).toBeVisible({ timeout: 5_000 });
   await page.getByRole('button', { name: 'Start round 2' }).click();
   await expect(toast(page, 'Changes you accepted: 2 found')).toBeVisible({ timeout: 10_000 });
-  await expect(pageText(page, 1)).toContainText('Construction starts on 14 March 2027');
-  await expect(pageText(page, 1)).toContainText('Our 85 volunteers');
-  await expect(pageText(page, 1)).not.toContainText('Millbrook County Health Survey');
+  const v2 = await shownText(page, pdfs, 1);
+  expect(v2).toContain('Construction starts on 14 March 2027');
+  expect(v2).toContain('Our 85 volunteers');
+  expect(v2).not.toContain('Millbrook County Health Survey');
 });
 
 test('a reload starts the demo again', async ({ page }) => {

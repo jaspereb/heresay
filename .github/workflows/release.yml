@@ -8,25 +8,22 @@ on:
   push:
     tags: ['v*']
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  # Builds and tests with read-only rights and no secrets: third-party build code (npm dev dependencies,
+  # Homebrew, SwiftPM) never runs next to the signing keys or a token that can write releases.
+  build:
     runs-on: macos-26
-    timeout-minutes: 60
-    environment: release
+    timeout-minutes: 45
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
     env:
       TAG: ${{ github.ref_name }}
-      SIGNED: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.NOTARY_KEY_P8_BASE64 != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,7 +61,9 @@ jobs:
           node scripts/check-version.mjs
 
       - name: Install (no install scripts)
-        run: npm ci --ignore-scripts
+        run: |
+          npm ci --ignore-scripts
+          npm audit signatures
 
       - name: Icon tools
         run: command -v rsvg-convert || brew install librsvg
@@ -85,6 +84,64 @@ jobs:
 
       - name: MCP smoke test
         run: node scripts/mcp-smoke.mjs dist/Heresay.app/Contents/MacOS/heresay-mcp
+
+      - name: Pack the app (ditto keeps the signature, links and permissions)
+        run: ditto -c -k --keepParent dist/Heresay.app "$RUNNER_TEMP/Heresay-app.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heresay-app
+          path: ${{ runner.temp }}/Heresay-app.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  # Signs (when the secrets exist), notarizes, packs, attests and publishes what the build job made.
+  # It runs no npm, Homebrew or Swift build code.
+  publish:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+      SIGNED: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.NOTARY_KEY_P8_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use Xcode 26.2
+        run: |
+          XCODE=/Applications/Xcode_26.2.app
+          if [ ! -d "$XCODE" ]; then
+            XCODE=$(ls -d /Applications/Xcode_26.2*.app 2>/dev/null | sort -V | tail -1)
+          fi
+          if [ -z "$XCODE" ] || [ ! -d "$XCODE" ]; then
+            echo "::error::Xcode 26.2 is not on this runner. Available:"
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+          swift --version
+
+      - name: Version
+        run: echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: heresay-app
+          path: ${{ runner.temp }}/app
+
+      - name: Unpack the app
+        run: |
+          mkdir -p dist
+          ditto -x -k "$RUNNER_TEMP/app/Heresay-app.zip" dist
+          codesign --verify --deep --strict dist/Heresay.app
 
       - name: Signing keychain
         if: env.SIGNED == 'true'

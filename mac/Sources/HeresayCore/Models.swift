@@ -33,7 +33,9 @@ public enum ProtocolID {
     public static let message = #"^r[1-9][0-9]{0,5}-m[1-9][0-9]{0,5}$"#
 
     public static func matches(_ value: String, _ pattern: String) -> Bool {
-        value.range(of: pattern, options: .regularExpression) != nil
+        // The match must cover the whole string: ICU's `$` also matches before a final newline.
+        guard let r = value.range(of: pattern, options: .regularExpression) else { return false }
+        return r.lowerBound == value.startIndex && r.upperBound == value.endIndex
     }
 }
 

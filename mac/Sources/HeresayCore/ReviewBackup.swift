@@ -24,6 +24,7 @@ extension ReviewFolder {
             var record = Self.readRecord(recordURL)
             var seen = Set<String>()
             for rel in Self.files(in: folderURL, skipTop: ["crops", ".next", ".agent.lock"]) {
+                if rel.hasSuffix(".caf") { continue }   // a take still being recorded; its .m4a is backed up when done
                 seen.insert(rel)
                 let src = folderURL.appendingPathComponent(rel)
                 guard let stamp = SafeFile.stamp(src) else { continue }

@@ -72,6 +72,9 @@ jobs:
       - name: Snapshot the app
         run: dist/Heresay.app/Contents/MacOS/Heresay --snapshot "$RUNNER_TEMP/heresay.png" --timeout 60
 
+      - name: Self-test (opens a copy of the fixture, records with a fake mic, transcribes, saves)
+        run: dist/Heresay.app/Contents/MacOS/Heresay --selftest protocol/fixtures/riverbend.pdf --fake-mic protocol/fixtures/riverbend.heresay/audio/n-d4te1c2m-1.m4a --timeout 300
+
       - name: Disk image, zip and sums (as a release makes them)
         run: scripts/make-dmg.sh
 
@@ -151,6 +154,9 @@ jobs:
 
       - name: Snapshot the app
         run: '"$RUNNER_TEMP/app/Heresay.app/Contents/MacOS/Heresay" --snapshot "$RUNNER_TEMP/heresay.png" --timeout 60'
+
+      - name: Self-test (opens a copy of the fixture, records with a fake mic, transcribes, saves)
+        run: '"$RUNNER_TEMP/app/Heresay.app/Contents/MacOS/Heresay" --selftest protocol/fixtures/riverbend.pdf --fake-mic protocol/fixtures/riverbend.heresay/audio/n-d4te1c2m-1.m4a --timeout 300'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

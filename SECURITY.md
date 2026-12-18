@@ -26,3 +26,7 @@ Only the latest release is supported.
 - Recordings and transcripts stay on your Mac, in the review folder. Speech is turned into text on the device.
 
 Keep your agent's own permission prompts switched on: Heresay can't control what your agent does with what you send it.
+
+Notes in a review folder (`<name>.heresay`) are instructions to your agent. Heresay can't tell whether a review folder
+that came from someone else (a zip, a shared or synced folder, a repository) was made by you, so only open review
+folders that you made or trust.

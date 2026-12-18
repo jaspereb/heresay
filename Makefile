@@ -29,8 +29,9 @@ test:             ## type-check, web unit tests, Swift tests
 	node --test "web/test/**/*.test.ts"
 	cd mac && swift test
 
-e2e: site         ## Playwright on the demo (first: npx playwright install chromium webkit)
+e2e: site         ## Playwright: the interface, then the demo and site (first: npx playwright install chromium webkit)
 	$(BIN)/playwright test
+	$(BIN)/playwright test -c web/test/demo
 
 check:            ## lockfile, forbidden code and strings, licences, version
 	node scripts/check-lockfile.mjs

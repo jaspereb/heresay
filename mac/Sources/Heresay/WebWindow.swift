@@ -94,6 +94,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.preferences.isElementFullscreenEnabled = false
         config.preferences.tabFocusesLinks = true   // Tab reaches buttons and links, not only text fields (SPEC §8)
+        // Test runs (--selftest, --snapshot) use an invisible window; keep WebKit running as if it were in front.
+        if testMode { config.preferences.inactiveSchedulingPolicy = .none }
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: Bridge.name)
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
         let contentSize = size ?? NSSize(width: min(1280, screen.width - 80), height: min(860, screen.height - 60))
@@ -137,8 +139,13 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
     func show() {
         guard let window else { return }
         if snapshotPath != nil || testMode {
-            // A window behind others stops WebKit drawing; float it without taking focus (spike finding).
-            window.level = .floating
+            // Test runs must never appear on the user's screen or take focus: the window is fully transparent,
+            // ignores the mouse, has no shadow and stays out of the window cycle. WebKit keeps drawing because
+            // inactiveSchedulingPolicy is .none, and snapshots render the web view, not the screen.
+            window.alphaValue = 0
+            window.ignoresMouseEvents = true
+            window.hasShadow = false
+            window.collectionBehavior.formUnion([.transient, .ignoresCycle])
             window.orderFrontRegardless()
         } else {
             window.makeKeyAndOrderFront(nil)

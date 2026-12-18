@@ -157,9 +157,9 @@ test('zoom and page controls', async ({ page }) => {
   await expect(zoom).not.toHaveText(start ?? '');
   await page.getByRole('button', { name: 'Actual size' }).click();
   await expect(zoom).toHaveText('100%');
-  await page.keyboard.press('ControlOrMeta+=');
+  await page.keyboard.press('Meta+=');
   await expect(zoom).not.toHaveText('100%');
-  await page.keyboard.press('ControlOrMeta+0');
+  await page.keyboard.press('Meta+0');
   await expect(zoom).toHaveText('100%');
   await page.getByRole('button', { name: 'Next page' }).click();
   await expect(page.locator('.capsule [aria-label="Page 2 of 2"]')).toBeVisible();

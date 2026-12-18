@@ -675,7 +675,11 @@ func clean(_ s: String) -> String {
         if u == "\r" { out.append("\n"); continue }
         if v == 0x0A || v == 0x09 { out.append(u); continue }
         if v < 0x20 || (v >= 0x7F && v <= 0x9F) { out.append(" "); continue }
-        out.append(u)
+        switch u.properties.generalCategory {
+        case .lineSeparator, .paragraphSeparator: out.append("\n"); continue
+        case .format: continue // bidi overrides, zero-width and soft hyphens: invisible, and the normaliser drops them too
+        default: out.append(u)
+        }
     }
     return String(out)
 }

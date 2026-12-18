@@ -109,7 +109,7 @@ enum Check {
                                              message: "accepted but has no result: add \"\(c.id)\": {\"ok\": true} (or {\"ok\": false, \"reason\": \"…\"}) to \"applied\""))
             }
             let acceptedIDs = Set(accepted.map(\.id))
-            for id in applied.keys.sorted() where !acceptedIDs.contains(id) {
+            for id in applied.keys.sorted() where !acceptedIDs.contains(id) && ProtocolID.matches(id, ProtocolID.change) {
                 problems.append(AgentProblem(line: doc.lines["/applied/\(id)"], item: "applied \(id)",
                                              message: "the user didn't accept \(id); remove it from \"applied\" and leave that change alone"))
             }

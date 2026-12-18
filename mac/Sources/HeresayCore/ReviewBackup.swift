@@ -129,16 +129,23 @@ extension ReviewFolder {
 public enum AgentInstructions {
     public static func fill(_ template: String, pdfName: String, helperPath: String, folderPath: String) -> String {
         template.replacingOccurrences(of: "{{pdfName}}", with: inline(pdfName))
-            .replacingOccurrences(of: "{{helperPath}}", with: shellSingleQuoted(helperPath))
-            .replacingOccurrences(of: "{{folderPath}}", with: shellSingleQuoted(folderPath))
+            .replacingOccurrences(of: "{{helperPath}}", with: shellSingleQuoted(oneLine(helperPath)))
+            .replacingOccurrences(of: "{{folderPath}}", with: shellSingleQuoted(oneLine(folderPath)))
     }
 
     /// The inside of a single-quoted shell word: `'` becomes `'\''`.
     public static func shellSingleQuoted(_ s: String) -> String { s.replacingOccurrences(of: "'", with: #"'\''"#) }
 
-    static func inline(_ s: String) -> String {
+    static func inline(_ s: String) -> String { oneLine(s).replacingOccurrences(of: "`", with: " ") }
+
+    /// Control, line and paragraph separators and format characters (bidi overrides, zero-width) become spaces, so a
+    /// file name can't add a line of its own to the instructions. (A path changed this way makes the check line fail.)
+    static func oneLine(_ s: String) -> String {
         String(String.UnicodeScalarView(s.unicodeScalars.map { u in
-            u == "`" || u.properties.generalCategory == .control ? " " : u
+            switch u.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator, .format: " "
+            default: u
+            }
         }))
     }
 }

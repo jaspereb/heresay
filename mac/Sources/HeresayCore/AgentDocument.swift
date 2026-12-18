@@ -245,7 +245,7 @@ public struct AgentDocument: Sendable {
                 for (k, v) in o {
                     let line = lines["/applied/\(k)"]
                     if !ProtocolID.matches(k, ProtocolID.change) {
-                        fileProblems.append(AgentProblem(line: line, item: "applied", message: "\"\(k)\" is not a change id"))
+                        fileProblems.append(AgentProblem(line: line, item: "applied", message: "a key in \"applied\" is not a change id (like \"r1-c1\"); remove it"))
                     } else if v["ok"]?.bool == nil {
                         fileProblems.append(AgentProblem(line: line, item: "applied \(k)", message: "needs \"ok\": true or false"))
                     } else if let r = v["reason"], r.string.flatMap({ Self.textProblem($0, "reason", ProtocolLimits.text) }) != nil || r.string == nil {

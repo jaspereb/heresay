@@ -14,6 +14,13 @@ export const AGENT_NAMES: Record<AgentTab, string | null> = { desktop: 'Claude D
 
 export interface ConnectResult { tab: AgentTab; done: boolean }
 
+/** For display only: puts what follows the command's ` -- ` (the helper's path) on its own line after a `\`, the way
+ *  a shell continues a line, so the long path never wraps mid-word. */
+export function pathOnOwnLine(cmd: string): string {
+  const i = cmd.indexOf(' -- ');
+  return i < 0 ? cmd : `${cmd.slice(0, i)} -- \\\n  ${cmd.slice(i + 4)}`;
+}
+
 export async function openConnect(host: Host, opts: { claudeDesktopInstalled: boolean; initial?: AgentTab | null; moveToApps: () => void }): Promise<ConnectResult> {
   let info: ConnectInfo | null = null;
   let infoError = false;
@@ -60,7 +67,8 @@ export async function openConnect(host: Host, opts: { claudeDesktopInstalled: bo
           });
           return b;
         };
-        const code = (text: string) => h('div.code', null, h('span.c', null, text), copyBtn(text));
+        // `shown` may break a long command over lines; Copy always copies `text`, the one-line command.
+        const code = (text: string, shown = text) => h('div.code', null, h('span.c', null, shown), copyBtn(text));
         const step = (n: number, ...content: (HTMLElement | string | null)[]) =>
           h('li.step', null, h('span.n', { 'aria-hidden': 'true' }, String(n)), h('div', null, ...content));
         const t = (...parts: (string | HTMLElement)[]) => h('p.t', null, ...parts);
@@ -102,7 +110,7 @@ export async function openConnect(host: Host, opts: { claudeDesktopInstalled: bo
               step(3, t('Quit Claude and open it again.'))));
           } else if (tab === 'code') {
             out.push(h('ol.steps', null,
-              step(1, t('Run this once in Terminal:'), code(info?.claudeCode ?? '')),
+              step(1, t('Run this once in Terminal:'), code(info?.claudeCode ?? '', pathOnOwnLine(info?.claudeCode ?? ''))),
               step(2, t('Restart Claude Code: type ', h('span.inline-code', null, '/exit'), ', then run ', h('span.inline-code', null, 'claude --continue'), ' to keep your chat.')),
               step(3, t('Then press ', h('b', null, 'Send to agent'), ' and paste the message.'))),
               h('div.sheet-b', null, h('p', { style: 'font-size:12px;color:var(--text-secondary)' }, 'Pasting works without step 1 too.')));

@@ -111,11 +111,11 @@ test('the 60-second demo script runs end to end', async ({ page, baseURL }) => {
   await page.keyboard.press('a');
   await expect(row(page, 'volunteer number')).toContainText('Accepted');
 
-  // 50–60 s: Make version 2 loads the prepared version 2: banner, Start round 2, the Check list, the end card.
+  // 50–60 s: Make version 2 loads the prepared version 2: banner, Review version 2, the Check list, the end card.
   await expect(page.getByTestId('make-version')).toContainText('Make version 2');
   await page.getByTestId('make-version').click();
   await expect(toast(page, 'A new version is ready.')).toBeVisible({ timeout: 5_000 });
-  await page.getByRole('button', { name: 'Start round 2' }).click();
+  await page.getByRole('button', { name: 'Review version 2' }).click();
   await expect(toast(page, 'Changes you accepted: 3 found')).toBeVisible({ timeout: 10_000 });
   const v2 = await shownText(page, pdfs, 1);
   expect(v2).toContain('Construction starts on 14 March 2027');
@@ -144,7 +144,7 @@ test('version 2 holds only the changes the visitor accepted', async ({ page }) =
 
   await page.getByTestId('make-version').click();
   await expect(toast(page, 'A new version is ready.')).toBeVisible({ timeout: 5_000 });
-  await page.getByRole('button', { name: 'Start round 2' }).click();
+  await page.getByRole('button', { name: 'Review version 2' }).click();
   await expect(toast(page, 'Changes you accepted: 2 found')).toBeVisible({ timeout: 10_000 });
   const v2 = await shownText(page, pdfs, 1);
   expect(v2).toContain('Construction starts on 14 March 2027');

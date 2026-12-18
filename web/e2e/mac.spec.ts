@@ -1,33 +1,8 @@
 // The Mac-only parts of the UI, on a pretend Mac host (web/test/ui/harness.ts) served beside the demo: the start
 // screen, recording and its pill, transcripts, silence, the Connect sheet, "Message copied", menu commands, notices.
-import { expect, test, type Page } from '@playwright/test';
-import * as esbuild from 'esbuild';
-import { fileURLToPath } from 'node:url';
+import { expect, test } from '@playwright/test';
 import { announcer, clickPage, pin, row, rows } from './helpers.ts';
-
-let js = '';
-test.beforeAll(async () => {
-  const out = await esbuild.build({
-    entryPoints: [fileURLToPath(new URL('../test/ui/harness.ts', import.meta.url))],
-    bundle: true, format: 'esm', platform: 'browser', target: 'safari18', write: false,
-    define: { __HERESAY_VERSION__: '"0.1.0"' },
-    plugins: [{ name: 'pdfjs', setup(b) { b.onResolve({ filter: /^pdfjs-dist(\/.*)?$/ }, () => ({ path: './pdfjs/pdf.min.mjs', external: true })); } }],
-  });
-  js = out.outputFiles[0]!.text;
-});
-
-const HTML = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Heresay</title><link rel="stylesheet" href="app.css">' +
-  '<script type="module" src="harness.js"></script></head><body><div id="app"></div></body></html>';
-
-async function openMac(page: Page, query = ''): Promise<string[]> {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  await page.route('**/demo/harness.html*', (r) => r.fulfill({ contentType: 'text/html', body: HTML }));
-  await page.route('**/demo/harness.js', (r) => r.fulfill({ contentType: 'text/javascript', body: js }));
-  await page.goto(`/demo/harness.html${query}`);
-  await expect(page.locator('html')).toHaveAttribute('data-state', 'ready');
-  return errors;
-}
+import { openMac } from './mac-host.ts';
 
 test('the start screen', async ({ page }) => {
   const errors = await openMac(page, '?start&apps=0');

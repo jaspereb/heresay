@@ -27,8 +27,24 @@ export interface Host {
   addToClaudeDesktop(): Promise<void>;
   moveToApplications(): Promise<void>;
   on<E extends keyof HostEvents>(e: E, cb: (d: HostEvents[E]) => void): () => void;
+  /** Remembers one of the page's few choices (PROTOCOL.md §12 app.setPref). Mac: UserDefaults; demo: localStorage.
+   *  `hello().prefs` gives them back. Only the keys and values of Prefs; anything else is E_INVALID. */
+  setPref<K extends PrefKey>(key: K, value: NonNullable<Prefs[K]>): Promise<void>;
+  /** Mac only: what the app calls (window.__heresay.flush) before a window closes or the app quits, so edits still in a
+   *  field or on the save timer are written. null when no review is open. */
+  setFlush?(fn: (() => Promise<void>) | null): void;
   /** Demo only (the Mac host leaves it out): ▶ reads a note's text aloud instead of playing a recording (SPEC §10). */
   readonly readAloud?: ReadAloud;
+}
+/** The page's remembered choices. Omitted: never set. agentChoice: 1–40 of a-z, 0-9 and "-". */
+export interface Prefs { copiedSheetHidden?: boolean; agentChoice?: string; sidebarHidden?: boolean; primerShown?: boolean }
+export type PrefKey = keyof Prefs;
+export const PREF_KEYS: readonly PrefKey[] = ['copiedSheetHidden', 'agentChoice', 'sidebarHidden', 'primerShown'];
+/** The same checks as the Mac's app.setPref, so the demo refuses what the app refuses. */
+export function validPref(key: string, value: unknown): key is PrefKey {
+  if (!(PREF_KEYS as readonly string[]).includes(key)) return false;
+  if (key === 'agentChoice') return typeof value === 'string' && value.length <= 40 && /^[a-z0-9-]+$/.test(value);
+  return typeof value === 'boolean';
 }
 /** Reads text aloud with a voice on this device (speechSynthesis, local voices only: never a network voice). */
 export interface ReadAloud {
@@ -40,7 +56,7 @@ export interface ReadAloud {
 }
 export type SpeechStatus = 'ready' | 'downloading' | 'needs-download' | 'unavailable' | 'denied';
 export interface Hello { version: string; macOS: string | null; locale: string; speech: SpeechStatus;
-  firstRun: boolean; claudeDesktopInstalled: boolean }
+  firstRun: boolean; claudeDesktopInstalled: boolean; prefs?: Prefs }
 export interface Session { pdfName: string; pdfPath: string; folderPath: string; round: number; pdfSha256: string;
   incomingSha256: string | null; sync: string | null; fallbackFolder: boolean; isSample: boolean;
   recording: { audioId: string; elapsedMs: number } | null }

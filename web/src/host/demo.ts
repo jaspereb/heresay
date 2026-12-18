@@ -19,7 +19,8 @@
 // - caps.connect and caps.reveal are false: no Connect sheet, no Finder.
 import type { AgentFile, NotesFile, TextFile } from '../protocol/types.ts';
 import { FORMAT, LIMITS } from '../protocol/types.ts';
-import type { AppFile, ConnectInfo, Hello, Host, HostEvents, ReadAloud, Recording, Session } from './host.ts';
+import type { AppFile, ConnectInfo, Hello, Host, HostEvents, Prefs, ReadAloud, Recording, Session } from './host.ts';
+import { PREF_KEYS, validPref } from './host.ts';
 import { respond, type DemoScript } from './demo-agent.ts';
 
 /** samples/riverbend/demo/state.json plus agent-script.json, served as sample/demo.json (scripts/build-web.mjs). */
@@ -137,7 +138,7 @@ export function createDemoHost(opts: DemoOptions = {}): Host {
     caps: { record: false, connect: false, reveal: false },
     async hello(): Promise<Hello> {
       return { version, macOS: null, locale: globalThis.navigator?.language || 'en-US', speech: 'unavailable',
-        firstRun: true, claudeDesktopInstalled: false };
+        firstRun: true, claudeDesktopInstalled: false, prefs: readPrefs() };
     },
     async session() { return session(await ready()); },
     // The demo only ever shows the sample. Opening the sample again starts the demo again.
@@ -157,7 +158,7 @@ export function createDemoHost(opts: DemoOptions = {}): Host {
         if (n.round?.n !== round) throw fail('E_ROUND', `notes.json is for round ${n.round?.n}, not round ${round}`);
         if (n.review?.id !== s.notes.review.id) throw fail('E_INVALID', 'review.id must not change');
       } else if ((v as unknown as TextFile).pdfSha256 !== current.sha256) {
-        throw fail('E_HASH', "text.json isn't for this round's PDF");
+        throw fail('E_HASH', "text.json isn't for this version's PDF");
       }
       files[name] = json;
       if (name === 'notes') {
@@ -210,6 +211,10 @@ export function createDemoHost(opts: DemoOptions = {}): Host {
     },
     addToClaudeDesktop: () => Promise.reject(fail('E_NO_CLAUDE', 'Download Heresay for Mac to connect Claude Desktop.')),
     async moveToApplications() {},
+    async setPref(key, value) {
+      if (!validPref(key, value)) throw fail('E_INVALID', `bad pref ${key}`);
+      try { globalThis.localStorage?.setItem(`heresay.${key}`, JSON.stringify(value)); } catch { /* storage refused: this tab only */ }
+    },
     on(e, cb) {
       let set = listeners.get(e);
       if (!set) listeners.set(e, (set = new Set()));
@@ -220,6 +225,20 @@ export function createDemoHost(opts: DemoOptions = {}): Host {
     ...(readAloud ? { readAloud } : {}),
   };
   return host;
+}
+
+/** The demo's prefs, from localStorage (the browser keeps them for this site only). Bad values are left out. */
+function readPrefs(): Prefs {
+  const out: Record<string, unknown> = {};
+  for (const key of PREF_KEYS) {
+    try {
+      const raw = globalThis.localStorage?.getItem(`heresay.${key}`);
+      if (raw == null) continue;
+      const v: unknown = JSON.parse(raw);
+      if (validPref(key, v)) out[key] = v;
+    } catch { /* unreadable: unset */ }
+  }
+  return out as Prefs;
 }
 
 /** ▶ for the demo: speechSynthesis with a voice on this device. Never a network voice, which would send the note's

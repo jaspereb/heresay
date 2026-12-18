@@ -159,6 +159,10 @@ main { display: block; }
 .how p { margin-bottom: 14px; }
 .how figure { margin: 0; }
 .how figure img { border-radius: 12px; border: 1px solid var(--line); width: 100%; background: var(--surface); }
+/* the install pictures are light; dim them so they don't glare on a dark page */
+@media (prefers-color-scheme: dark) {
+  .how figure img { filter: brightness(.8) contrast(1.06); }
+}
 .note { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 16px; color: var(--text-2); }
 .cmd { display: block; }
 .toc { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 15px; margin-top: 18px; }

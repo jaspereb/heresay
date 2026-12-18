@@ -1,6 +1,6 @@
 {
   "about": "What the browser demo's scripted agent says (web/src/host/demo-agent.ts). Every quote must be found on its page of v1.pdf; web/test/demo checks this. scripts/make-sample.mjs applies each change's html pair to v1.html to print version 2. All of it is invented.",
-  "agent": "Demo agent (a script, not AI)",
+  "agent": "Demo agent",
   "notes": [
     {
       "key": "date",

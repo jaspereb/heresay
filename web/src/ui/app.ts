@@ -7,8 +7,8 @@ import type { Box, Point, Verdict } from '../protocol/types.ts';
 import { ago, h, isTyping, plural } from './dom.ts';
 import { icon } from './icons.ts';
 import {
-  COPY, makeVersionLabel, noteDeleted, noteRemoved, pasteInstruction, repliedToast, startRoundLabel, subtitle,
-  undecidedWarning, waitingForVersion, waitingLine,
+  agentDisplayName, COPY, makeVersionLabel, noteDeleted, noteRemoved, pasteInstruction, repliedToast, startRoundLabel,
+  stillTranscribingBeforeVersion, subtitle, undecidedWarning, versionLine, waitingForVersion, waitingLine,
 } from './copy.ts';
 import { announce, Notices, prefs, Toasts, type NoticeSpec } from './feedback.ts';
 import { ask, openSheet, sheetOpen, type MenuItem } from './overlay.ts';
@@ -62,8 +62,13 @@ export class ReviewApp {
   private ownNote = false;
   private canReadAloud = false;
   private startingRound = false;
+  /** Something was sent from this window: the first-run hint has done its job. */
+  private sentSomething = false;
+  /** The last recording failed because the microphone is off or missing: offer no Re-record until one works. */
+  private micUnavailable = false;
   private timers: ReturnType<typeof setInterval>[] = [];
   private offs: (() => void)[] = [];
+  private viewOffs: (() => void)[] = [];
   private renderQueued = false;
   private seen = new Map<string, 'change' | 'question' | 'answer' | 'decline'>();
 
@@ -82,6 +87,7 @@ export class ReviewApp {
     this.incomingSha = session.incomingSha256;
     const choice = prefs.get('agentChoice');
     this.agentChoice = choice && choice in AGENT_NAMES ? choice as AgentTab : null;
+    this.sidebarShown = !prefs.get('sidebarHidden');
 
     this.toolbar = new Toolbar({
       zoomIn: () => this.view.zoomIn(), zoomOut: () => this.view.zoomOut(), zoomReset: () => this.view.zoomReset(),
@@ -104,7 +110,7 @@ export class ReviewApp {
       select: (id) => (id ? this.selectNote(id, 'sidebar') : this.deselect()),
       selectChange: (cid, nid) => this.selectChange(cid, nid, 'sidebar'),
       commitText: (id, text) => this.commitText(id, text),
-      editCancelled: (id) => this.commitText(id, this.store.state.byId.get(id)?.note.transcript.text ?? ''),
+      leftEmpty: (id) => this.leftEmpty(id),
       decide: (cid, v) => (v ? this.decide(cid, v) : this.store.decide(cid, null)),
       decideAll: (v) => this.decideAll(v),
       step: (d) => this.step(d),
@@ -126,12 +132,19 @@ export class ReviewApp {
     // The demo's strip and end card come from entry-demo.ts (W3).
     this.el = h(`div.shell.host-${host.kind}`, null, this.toolbar.el,
       h('main.main', null, this.canvas.el, this.sidebar.el));
+    this.el.classList.toggle('sidebar-hidden', !this.sidebarShown);
     this.canvas.overlayEl.append(this.notices.el, this.recorder.pill);
     root.replaceChildren(this.el, this.toasts.el);
 
     this.view = mountPdfView(this.canvas.scroller, doc);
     this.canvas.attach(this.view);
     this.wireView();
+    // The scroller and the canvas outlive each round's view, so these are wired once.
+    const onScroll = () => this.positionPill();
+    this.canvas.scroller.addEventListener('scroll', onScroll, { passive: true });
+    const ro = new ResizeObserver(() => this.positionPill());
+    ro.observe(this.canvas.el);
+    this.offs.push(() => { this.canvas.scroller.removeEventListener('scroll', onScroll); ro.disconnect(); });
     this.offs.push(store.subscribe(() => this.queueRender()));
     this.seen = agentItems(store.state);
     this.offs.push(store.on('replied', (r) => {
@@ -142,33 +155,48 @@ export class ReviewApp {
         const n = { change: 0, question: 0, answer: 0, decline: 0 };
         for (const [id, kind] of now) if (!this.seen.has(id)) n[kind]++;
         this.seen = now;
-        const any = n.change + n.question + n.answer + n.decline > 0;
-        this.toasts.show(any ? repliedToast(r.name ?? 'Your agent', n.change, n.question, n.answer, n.decline)
-          : repliedToast(r.name ?? 'Your agent', r.changes, r.questions, r.answers, r.declines),
-        { label: COPY.review, run: () => this.step(1) }, { key: 'replied', ms: 10000 });
+        // Nothing new (or the agent finished making the next version: the banner says that): no toast.
+        if (n.change + n.question + n.answer + n.decline === 0 || this.store.state.send?.next === 'apply') return;
+        const name = r.name ? agentDisplayName(r.name) : 'Your agent';
+        this.toasts.show(repliedToast(name, n.change, n.question, n.answer, n.decline),
+          { label: COPY.review, run: () => this.step(1) }, { key: 'replied', ms: 10000 });
       }, 0);
     }));
+    this.offs.push(this.toasts.onChange(() => this.updateHint(this.store.state)));
     this.wireHost();
     this.wireKeys();
     this.timers.push(setInterval(() => this.queueRender(), 1000));
     if (store.state.send && !store.state.agent.caughtUp) this.waitingSince = Date.now();
     if (host.readAloud) void host.readAloud.available().then((ok) => { this.canReadAloud = ok; this.queueRender(); });
     if (session.recording) this.resumeRecording(session.recording);
+    host.setFlush?.(() => this.flush());
     this.showHint();
     this.render();
     document.documentElement.dataset.state = 'ready';
   }
 
+  /** Saves everything before the window closes (the Mac app awaits this): words still in a field, then the save timer. */
+  async flush(): Promise<void> {
+    this.commitEditing();
+    await this.store.flush();
+  }
+
+  /** Ends any edit in progress, so what's in a text field is in the store before a hand-off or a close. */
+  private commitEditing(): void {
+    const el = document.activeElement;
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.blur();
+  }
+
   // ---------------------------------------------------------------- wiring
 
   private wireView(): void {
+    for (const off of this.viewOffs) off();
     this.toolbar.setZoom(this.view.zoom);
     this.toolbar.setPage(this.view.page, this.doc.pageCount);
-    this.offs.push(this.view.on('zoom', ({ zoom }) => { this.toolbar.setZoom(zoom); this.positionPill(); }));
-    this.offs.push(this.view.on('page', ({ page }) => this.toolbar.setPage(page, this.doc.pageCount)));
-    this.canvas.scroller.addEventListener('scroll', () => this.positionPill(), { passive: true });
-    const ro = new ResizeObserver(() => this.positionPill());
-    ro.observe(this.canvas.el);
+    this.viewOffs = [
+      this.view.on('zoom', ({ zoom }) => { this.toolbar.setZoom(zoom); this.positionPill(); }),
+      this.view.on('page', ({ page }) => this.toolbar.setPage(page, this.doc.pageCount)),
+    ];
   }
 
   private wireHost(): void {
@@ -256,8 +284,8 @@ export class ReviewApp {
         if (!sel) return;
         e.preventDefault();
         if (sel.thread.some((t) => t.from === 'agent') || sel.note.earlier.length) {
-          if (this.host.caps.record) void this.replyVoice(sel.id); else this.sidebar.focusReply(sel.id);
-        } else if (this.host.caps.record) void this.reRecord(sel.id);
+          if (this.canRecord()) void this.replyVoice(sel.id); else this.sidebar.focusReply(sel.id);
+        } else if (this.canRecord()) void this.reRecord(sel.id);
         else this.sidebar.focusText(sel.id);
         return;
       case 'p': case 'P': if (sel) { e.preventDefault(); this.play(sel.id); } return;
@@ -265,6 +293,8 @@ export class ReviewApp {
       default: return;
     }
   }
+
+  private canRecord(): boolean { return this.host.caps.record && !this.micUnavailable; }
 
   private inScroller(t: EventTarget | null): boolean {
     return t === document.body || t === this.canvas.scroller;
@@ -292,11 +322,19 @@ export class ReviewApp {
     this.renderToolbar(s);
     this.notices.set(this.noticeList(s));
     this.updateHint(s);
+    this.toasts.refresh();
   }
 
+  /** The agent's name as the UI shows it: the name it gave itself (shown safely, at most 40 characters), else the one
+   *  the user chose in Connect. */
   private agentName(s: StoreState): string | null {
-    if (s.agent.name) return s.agent.name;
+    if (s.agent.name) return agentDisplayName(s.agent.name);
     if (this.host.kind === 'demo') return 'Demo agent';
+    return this.chosenAgent();
+  }
+
+  /** The agent the user picked in Connect, never a name from the agent's own file (Heresay's own words use this). */
+  private chosenAgent(): string | null {
     return this.agentChoice ? AGENT_NAMES[this.agentChoice] : null;
   }
 
@@ -323,7 +361,7 @@ export class ReviewApp {
       current: this.current,
       recording: this.recorder.active,
       playing: this.playing?.noteId ?? null,
-      canRecord: this.host.caps.record,
+      canRecord: this.host.caps.record && !this.micUnavailable,
       demo: this.host.kind === 'demo',
       canPlay: (v: NoteView) => (this.host.caps.record ? !!v.note.audio : this.canReadAloud && !!v.note.transcript.text.trim()),
       agentName: this.agentName(s),
@@ -337,8 +375,8 @@ export class ReviewApp {
     const w = this.waiting(s);
     const save = s.save.state === 'saved' ? COPY.saved : s.save.state === 'saving' ? COPY.saving : COPY.notSaved;
     let sub: string;
-    if (w) sub = `Round ${s.round} · ${w.kind === 'apply' ? w.text : waitingLine(this.lastSentNotes ?? s.counts.waiting)}`;
-    else if (s.agent.caughtUp && s.agent.repliedAt && s.send?.next === 'answer') sub = `Round ${s.round} · ${s.agent.name ?? 'Your agent'} replied ${ago(s.agent.repliedAt, Date.now())}`;
+    if (w) sub = versionLine(s.round, w.kind === 'apply' ? w.text : waitingLine(this.lastSentNotes ?? s.counts.waiting));
+    else if (s.agent.caughtUp && s.agent.repliedAt && s.send?.next === 'answer') sub = versionLine(s.round, `${this.agentName(s) ?? 'Your agent'} replied ${ago(s.agent.repliedAt, Date.now())}`);
     else sub = subtitle(s.round, s.counts.total, save);
     this.toolbar.setTitle(this.session.pdfName, sub, s.save.state === 'failed');
     const name = this.agentName(s);
@@ -395,7 +433,7 @@ export class ReviewApp {
 
   private updateHint(s: StoreState): void {
     if (!this.hint) return;
-    const gone = this.ownNote || (this.host.kind !== 'demo' && !this.session.isSample && s.notes.length > 0);
+    const gone = this.ownNote || this.sentSomething || (this.host.kind !== 'demo' && !this.session.isSample && s.notes.length > 0);
     const pill = this.hint.firstElementChild as HTMLElement;
     if (gone && !pill.classList.contains('gone')) {
       pill.classList.add('gone');
@@ -403,7 +441,8 @@ export class ReviewApp {
       this.hint = null;
       setTimeout(() => el.remove(), 500);
     }
-    if (this.hint) this.hint.hidden = this.recorder.busy;
+    // It shares the bottom of the window with the recording pill and the toasts: never both at once.
+    if (this.hint) this.hint.hidden = this.recorder.busy || this.toasts.count > 0;
   }
 
   // ---------------------------------------------------------------- selection and review
@@ -476,7 +515,9 @@ export class ReviewApp {
     if (!c) return;
     this.store.decide(cid, verdict);
     if (verdict === 'rejected') {
-      this.toasts.show(COPY.rejectedKept, { label: 'Undo', run: () => this.undo() }, { key: 'decide' });
+      // Undo here means "this change", whatever happened since: only while it is still rejected.
+      this.toasts.show(COPY.rejectedKept, { label: 'Undo', run: () => this.store.decide(cid, null) },
+        { key: 'decide', valid: () => this.store.state.changes.find((x) => x.id === cid)?.verdict === 'rejected' && !this.store.state.readOnly });
     } else announce(COPY.accepted);
     // move on to the next item that needs you
     const s = this.store.state;
@@ -491,25 +532,33 @@ export class ReviewApp {
     }
   }
 
+  /** A or R: decides the selected change, and only that one. */
   private decideCurrent(verdict: Verdict): void {
-    const s = this.store.state;
-    let cid = this.selection.changeId;
-    const sel = this.selection.noteId ? s.byId.get(this.selection.noteId) : null;
-    if (!cid || s.changes.find((c) => c.id === cid)?.verdict !== null) cid = sel?.changes.find((c) => c.verdict === null)?.id ?? null;
-    if (!cid) { announce('No change selected'); return; }
-    this.decide(cid, verdict);
+    const c = this.selection.changeId ? this.store.state.changes.find((x) => x.id === this.selection.changeId) : undefined;
+    if (!c) { announce('No change selected'); return; }
+    if (c.verdict !== null) { announce(c.verdict === 'accepted' ? 'Already accepted' : 'Already rejected'); return; }
+    this.decide(c.id, verdict);
   }
 
   private decideAll(verdict: Verdict): void {
     const n = this.store.decideAll(verdict);
     if (!n) return;
     const text = `${verdict === 'accepted' ? 'Accepted' : 'Rejected'} ${plural(n, 'change')}`;
-    this.toasts.show(text, { label: 'Undo', run: () => this.undo() }, { key: 'decide' });
+    this.undoToast(text, 'decide');
     this.current = null;
   }
 
-  private undo(): void { if (this.store.undo()) announce('Undone'); }
-  private redo(): void { if (this.store.redo()) announce('Redone'); }
+  /** A toast whose Undo undoes the action it names: only while that action is still the latest (R3). */
+  private undoToast(text: string, key: string): void {
+    const label = this.store.state.undoLabel;
+    if (!label) { this.toasts.show(text, undefined, { key }); return; }
+    const valid = () => this.store.state.undoLabel === label && !this.recorder.busy;
+    this.toasts.show(text, { label: 'Undo', run: () => { if (valid()) this.undo(); } }, { key, valid });
+  }
+
+  // ⌘Z while a note records would take the note away mid-take: undo waits until the recording ends.
+  private undo(): void { if (this.recorder.busy) return; if (this.store.undo()) announce('Undone'); }
+  private redo(): void { if (this.recorder.busy) return; if (this.store.redo()) announce('Redone'); }
 
   // ---------------------------------------------------------------- notes
 
@@ -518,18 +567,18 @@ export class ReviewApp {
     if (this.recorder.busy) await this.stopRecording();
     if (this.host.caps.record) {
       if (this.hello.firstRun && !prefs.get('primerShown')) {
-        prefs.set('primerShown', '1');
+        prefs.set('primerShown', true);
         // the pin is saved before the primer; recording starts after it
         const r = this.store.addNote(at, { record: true });
         this.afterAdd(r.id);
         const ok = await ask({ title: 'Heresay uses the microphone', text: COPY.primer, icon: 'mic', buttons: [{ label: COPY.continue, value: 'go', primary: true }] });
         if (ok !== 'go' || !r.audioId) { this.store.recordingCancelled(r.audioId ?? ''); this.sidebar.focusText(r.id); return; }
-        await this.recorder.start({ kind: 'new', noteId: r.id, number: r.number, audioId: r.audioId });
+        await this.record({ kind: 'new', noteId: r.id, number: r.number, audioId: r.audioId });
         return;
       }
       const r = this.store.addNote(at, { record: true });
       this.afterAdd(r.id);
-      if (r.audioId) await this.recorder.start({ kind: 'new', noteId: r.id, number: r.number, audioId: r.audioId });
+      if (r.audioId) await this.record({ kind: 'new', noteId: r.id, number: r.number, audioId: r.audioId });
       return;
     }
     const r = this.store.addNote(at, { text: '' });
@@ -554,7 +603,7 @@ export class ReviewApp {
     // a click under 1 s with nothing heard is dropped, with Undo
     if (a.kind === 'new' && rec.durationMs < 1000 && rec.silent) {
       this.store.deleteNote(a.noteId);
-      this.toasts.show(noteRemoved(a.number), { label: 'Undo', run: () => this.undo() }, { key: 'removed' });
+      this.undoToast(noteRemoved(a.number), 'removed');
     }
   }
 
@@ -563,7 +612,7 @@ export class ReviewApp {
     if (!a) return;
     if (a.kind === 'new') {
       this.store.deleteNote(a.noteId);
-      this.toasts.show(noteRemoved(a.number), { label: 'Undo', run: () => this.undo() }, { key: 'removed' });
+      this.undoToast(noteRemoved(a.number), 'removed');
     } else announce(a.kind === 'retake' ? 'Kept the earlier recording' : 'Reply cancelled');
   }
 
@@ -574,30 +623,38 @@ export class ReviewApp {
     if (r.audioId.startsWith('u-')) { v = s.notes.find((n) => n.note.replies.some((x) => x.id === r.audioId)); kind = 'reply'; }
     else { v = s.byId.get(r.audioId.replace(/-\d+$/, '')); kind = v?.note.audio && v.note.audio.id !== r.audioId ? 'retake' : 'new'; }
     if (!v) return;
-    this.recorder.active = { kind, noteId: v.id, number: v.number, audioId: r.audioId, startedAt: Date.now() - r.elapsedMs };
-    this.recorder.pill.hidden = false;
+    this.recorder.resume({ kind, noteId: v.id, number: v.number, audioId: r.audioId, startedAt: Date.now() - r.elapsedMs });
     this.selection = { noteId: v.id, changeId: null };
   }
 
   private async reRecord(id: string): Promise<void> {
     const v = this.store.state.byId.get(id);
-    if (!v || !this.host.caps.record) return;
+    if (!v || !this.host.caps.record || this.micUnavailable) return;
     if (this.recorder.busy) await this.stopRecording();
     const audioId = this.store.beginRetake(id);
     this.selection = { noteId: id, changeId: this.selection.noteId === id ? this.selection.changeId : null };
-    await this.recorder.start({ kind: 'retake', noteId: id, number: v.number, audioId });
+    await this.record({ kind: 'retake', noteId: id, number: v.number, audioId });
+  }
+
+  /** Starts a take; once the microphone works, Re-record and reply by voice come back. */
+  private async record(a: Parameters<Recorder['start']>[0]): Promise<void> {
+    if (await this.recorder.start(a)) {
+      if (this.micUnavailable) { this.micUnavailable = false; this.transient.delete('mic'); }
+      this.queueRender();
+    }
   }
 
   private async replyVoice(id: string): Promise<void> {
     const v = this.store.state.byId.get(id);
-    if (!v || !this.host.caps.record) return;
+    if (!v || !this.host.caps.record || this.micUnavailable) return;
     if (this.recorder.busy) await this.stopRecording();
     const { audioId } = this.store.addReply(id, { record: true });
-    if (audioId) await this.recorder.start({ kind: 'reply', noteId: id, number: v.number, audioId });
+    if (audioId) await this.record({ kind: 'reply', noteId: id, number: v.number, audioId });
   }
 
   private recordError(e: RecordError): void {
     if (e === 'denied' || e === 'no-mic') {
+      this.micUnavailable = true;
       this.transient.set('mic', { key: 'mic', tone: 'warn', icon: 'mic', text: e === 'denied' ? COPY.micBlocked : COPY.noMic, dismissible: true,
         actions: e === 'denied' ? [{ label: COPY.openSystemSettings, run: () => void this.host.openSettings('microphone') }] : [] });
     } else {
@@ -607,25 +664,39 @@ export class ReviewApp {
     this.queueRender();
   }
 
+  /** The recording pill: in the grey gutter level with the note when there is room; else over the bottom of the
+   *  sidebar, just above its buttons; at the bottom of the canvas only when the sidebar is hidden. Never over the page. */
   private positionPill(): void {
     const a = this.recorder.active;
     if (!a) return;
     const v = this.store.state.byId.get(a.noteId);
     const geom = a.kind !== 'reply' && v?.note.page != null && v.note.anchor ? this.canvas.spotRect(v.note.page, v.note.anchor) : null;
-    this.recorder.position(geom);
+    const sidebar = this.sidebarShown && this.sidebar.el.offsetWidth > 0 ? this.sidebar : null;
+    this.recorder.position(geom, sidebar ? { el: this.sidebar.el, bottom: this.sidebar.footHeight() } : null, this.canvas.overlayEl);
   }
 
+  /** The user changed a note's words and left the field (↩ or blur). */
   private commitText(id: string, text: string): void {
     const v = this.store.state.byId.get(id);
     if (!v) return;
-    if (!text && this.pendingTyped.has(id)) {
-      this.pendingTyped.delete(id);
-      this.store.deleteNote(id);
-      this.toasts.show(noteRemoved(v.number), { label: 'Undo', run: () => this.undo() }, { key: 'removed' });
-      return;
-    }
+    if (!text && this.pendingTyped.has(id)) { this.removeEmptyTyped(id); return; }
     if (text) this.pendingTyped.delete(id);
     if (text !== v.note.transcript.text.trim()) { this.store.setText(id, text); announce(`Note ${v.number} saved`); }
+  }
+
+  /** The field was left empty without a change: only a note just placed for typing goes away (R1: never erase words
+   *  that arrived while the field had focus). */
+  private leftEmpty(id: string): void {
+    const v = this.store.state.byId.get(id);
+    if (v && this.pendingTyped.has(id) && !v.note.transcript.text.trim()) this.removeEmptyTyped(id);
+  }
+
+  private removeEmptyTyped(id: string): void {
+    const v = this.store.state.byId.get(id);
+    this.pendingTyped.delete(id);
+    if (!v) return;
+    this.store.deleteNote(id);
+    this.undoToast(noteRemoved(v.number), 'removed');
   }
 
   private deleteNote(id: string): void {
@@ -635,7 +706,7 @@ export class ReviewApp {
     this.pendingTyped.delete(id);
     this.store.deleteNote(id);
     if (this.selection.noteId === id) this.selection = { noteId: null, changeId: null };
-    this.toasts.show(noteDeleted(v.number), { label: 'Undo', run: () => this.undo() }, { key: 'deleted' });
+    this.undoToast(noteDeleted(v.number), 'deleted');
   }
 
   private play(id: string, audioId?: string): void {
@@ -677,8 +748,20 @@ export class ReviewApp {
     return r.done;
   }
 
+  /** A hand-off failed: say why in words that fit. */
+  private handOffFailed(e: unknown): void {
+    const code = String(e instanceof Error ? e.message : e).split(':')[0];
+    if (code === 'E_NOTHING') return;
+    this.toasts.show(this.store.state.save.state === 'failed'
+      ? 'Heresay couldn’t save your notes, so nothing was sent. Try again.'
+      : 'Heresay couldn’t copy the message. Try again.');
+  }
+
   private async send(): Promise<void> {
     if (sheetOpen() || this.store.state.readOnly) return;
+    // ⌘↩ or the menu while a note is being edited: send the words in the field, not the ones before it.
+    this.commitEditing();
+    await Promise.resolve();
     if (this.recorder.busy) await this.stopRecording();
     let s = this.store.state;
     if (s.toSend.notes + s.toSend.replies === 0) return;
@@ -702,9 +785,10 @@ export class ReviewApp {
     }
     let handoff;
     try { handoff = await this.store.send(); }
-    catch { this.toasts.show('Heresay couldn’t copy the message. Try again.'); return; }
+    catch (e) { this.handOffFailed(e); return; }
     this.waitingSince = Date.now();
     this.lastSentNotes = handoff.notes + handoff.replies;
+    this.sentSomething = true;
     this.queueRender();
     if (this.host.kind === 'demo') { announce('Sent to the demo agent'); return; }
     this.copiedSheet('answer');
@@ -712,6 +796,8 @@ export class ReviewApp {
 
   private async makeVersion(): Promise<void> {
     if (sheetOpen() || this.store.state.readOnly) return;
+    this.commitEditing();
+    await Promise.resolve();
     const s = this.store.state;
     if (s.accepted === 0) return;
     if (this.recorder.busy) await this.stopRecording();
@@ -723,21 +809,23 @@ export class ReviewApp {
     }
     if (!this.agentKnown() && !(await this.connect())) return;
     try { await this.store.makeNextVersion(); }
-    catch { this.toasts.show('Heresay couldn’t copy the message. Try again.'); return; }
+    catch (e) { this.handOffFailed(e); return; }
     this.waitingSince = Date.now();
+    this.sentSomething = true;
     this.queueRender();
     if (this.host.kind === 'demo') { announce(waitingForVersion(next)); return; }
     this.copiedSheet('apply');
   }
 
   private copiedSheet(kind: 'answer' | 'apply'): void {
-    if (prefs.get('hideCopied') === '1') { this.toasts.show(COPY.messageCopied, { label: COPY.copyAgain, run: () => void this.copyAgain(kind) }); return; }
-    const agent = this.agentName(this.store.state);
+    if (prefs.get('copiedSheetHidden')) { this.toasts.show(COPY.messageCopied, { label: COPY.copyAgain, run: () => void this.copyAgain(kind) }); return; }
+    // Heresay's own instruction names the agent the user chose, never a name the agent wrote in its file.
+    const agent = this.chosenAgent();
     openSheet({
       label: COPY.messageCopied, narrow: true, initialFocus: '.btn.primary',
       build: (sheet, close) => {
         const hide = h('input', { type: 'checkbox', id: 'hide-copied' }) as HTMLInputElement;
-        hide.addEventListener('change', () => prefs.set('hideCopied', hide.checked ? '1' : '0'));
+        hide.addEventListener('change', () => prefs.set('copiedSheetHidden', hide.checked));
         const again = h('button.btn', { type: 'button' }, COPY.copyAgain);
         again.addEventListener('click', async () => { await this.copyAgain(kind); again.textContent = 'Copied'; setTimeout(() => { again.textContent = COPY.copyAgain; }, 1500); });
         sheet.append(
@@ -783,7 +871,9 @@ export class ReviewApp {
   private toggleSidebar(): void {
     this.sidebarShown = !this.sidebarShown;
     this.el.classList.toggle('sidebar-hidden', !this.sidebarShown);
+    prefs.set('sidebarHidden', !this.sidebarShown);
     this.render();
+    this.positionPill();
   }
 
   // ---------------------------------------------------------------- rounds
@@ -791,6 +881,12 @@ export class ReviewApp {
   private async startRound(): Promise<void> {
     if (this.startingRound) return;
     if (this.recorder.busy) await this.stopRecording();
+    this.commitEditing();
+    const waiting = this.store.transcribing();
+    if (waiting.notes + waiting.replies > 0) {
+      this.toasts.show(stillTranscribingBeforeVersion(waiting.notes, waiting.replies), undefined, { key: 'transcribing' });
+      return;
+    }
     this.startingRound = true;
     this.render();
     let incoming: PdfDoc | null = null;
@@ -813,11 +909,14 @@ export class ReviewApp {
       this.lastSentNotes = null;
       this.seen = agentItems(this.store.state);
       this.toasts.clear();
-      announce(`Round ${session.round} started`);
+      announce(`Reviewing version ${session.round}`);
     } catch (e) {
       if (incoming && incoming !== this.doc) void incoming.destroy();
       const code = String(e instanceof Error ? e.message : e).split(':')[0];
-      this.toasts.show(code === 'E_PDF_CHANGED' ? 'The PDF changed again while starting. Try again in a moment.' : 'Heresay couldn’t start the next round. Your notes are safe.');
+      const w = this.store.transcribing();
+      this.toasts.show(code === 'E_PDF_CHANGED' ? 'The PDF changed again while opening it. Try again in a moment.'
+        : code === 'E_TRANSCRIBING' ? stillTranscribingBeforeVersion(w.notes, w.replies)
+        : 'Heresay couldn’t open the new version. Your notes are safe.');
     } finally {
       this.startingRound = false;
       this.render();
@@ -825,8 +924,14 @@ export class ReviewApp {
   }
 
   destroy(): void {
+    this.host.setFlush?.(null);
     for (const t of this.timers) clearInterval(t);
-    for (const off of this.offs) off();
+    for (const off of [...this.offs, ...this.viewOffs]) off();
+    this.offs = [];
+    this.viewOffs = [];
+    this.playing?.stop();
+    this.recorder.destroy();
+    this.toasts.clear();
     this.canvas.detach();
     this.view.destroy();
     this.store.destroy();

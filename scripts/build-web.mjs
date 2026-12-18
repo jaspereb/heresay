@@ -103,7 +103,12 @@ rmSync(demo, { recursive: true, force: true });
 await bundle('entry-demo.ts', demo);
 copyPdfjs(demo);
 const meta = `<meta http-equiv="Content-Security-Policy" content="${DEMO_CSP}">`;
-writeFileSync(join(demo, 'index.html'), page.replace(/<head>\n?/, (m) => `${m}${meta}\n`));
+// The demo page: a proper title and description, and the site's icon (copied, so the page is whole without --site).
+writeFileSync(join(demo, 'index.html'), page.replace(/<head>\n?/, (m) => `${m}${meta}\n`)
+  .replace(/<title>[^<]*<\/title>/, '<title>Try Heresay in your browser</title>\n<meta name="description" content="Heresay\'s demo: point at a PDF, type what to change, and see a scripted agent reply in red ink.">\n<meta name="referrer" content="no-referrer">')
+  .replace('<link rel="icon" href="data:,">', '<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">'));
+mkdirSync(join(dist, 'site', 'assets'), { recursive: true });
+cpSync(join(root, 'site', 'assets', 'icon.svg'), join(dist, 'site', 'assets', 'icon.svg'));
 copySample(join(demo, 'sample'));
 
 // Neither bundle may carry the other's host.
@@ -138,12 +143,6 @@ function buildSite(site) {
     if (name !== 'demo') cpSync(join(root, 'site', name), join(site, name), { recursive: true });
   }
   buildLicenses(join(site, 'licenses'));
-
-  // The demo page: a proper title, and the site's icon.
-  const demoPage = join(site, 'demo', 'index.html');
-  writeFileSync(demoPage, readFileSync(demoPage, 'utf8')
-    .replace(/<title>[^<]*<\/title>/, '<title>Try Heresay in your browser</title>\n<meta name="description" content="Heresay\'s demo: point at a PDF, type what to change, and see a scripted agent reply in red ink.">\n<meta name="referrer" content="no-referrer">')
-    .replace('<link rel="icon" href="data:,">', '<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">'));
 
   // The latest release's version and disk image size, read at build time (pages.yml), so the pages make no requests.
   const release = readRelease();

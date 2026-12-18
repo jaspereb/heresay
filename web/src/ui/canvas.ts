@@ -1,5 +1,10 @@
 // The canvas: the PDF pages (W1's PdfView), with pins, boxes and redlines drawn over each page in page fractions.
 // Click to place a pin, drag over 6 px for a box, drag a pin or box to move it, drag a box corner to resize.
+//
+// A note on a line of text never covers its words: its number sits in the page margin beside the line, and a short
+// blue mark under the line shows the exact spot (a notch at the click). A dotted link joins them on hover, when
+// selected, and while recording. Where there is no text under the click the note is the classic teardrop pin; where
+// the margin is too narrow, a small flag above the line.
 import type { ChangeView, NoteView, StoreState } from '../core/store.ts';
 import type { PdfView } from '../pdf/viewer.ts';
 import type { Box, Point, Verdict } from '../protocol/types.ts';
@@ -7,6 +12,7 @@ import { clamp, h } from './dom.ts';
 import { icon } from './icons.ts';
 import { changeLabel, labelText, noteLabel, pinBadge, pinLook } from './model.ts';
 import { COPY } from './copy.ts';
+import { HIT, layoutPage, type PinPlan } from './pinlayout.ts';
 
 export interface CanvasEvents {
   place(page: number, anchor: Point | Box): void;
@@ -22,6 +28,9 @@ const PIN = 18;
 
 interface MarkRecord { key: string; group: HTMLElement; page: number; rects: Box[][] }
 
+/** Where a pin note's parts went, in page fractions at the current zoom (for keeping red labels clear of them). */
+interface PinGeo { kind: 'margin' | 'flag' | 'tear'; head: Box; mark: Box | null }
+
 export class Canvas {
   readonly el: HTMLElement;
   readonly scroller: HTMLElement;
@@ -31,7 +40,13 @@ export class Canvas {
   private pins = new Map<string, HTMLElement>();
   private marks = new Map<string, MarkRecord>();
   private rectCache = new Map<string, Promise<Box[]>>();
+  private lineCache = new Map<number, Promise<Box[]>>();
+  /** The same lines, once known (placing the red label is synchronous). */
+  private pageLinesNow = new Map<number, Box[]>();
+  private geo = new Map<string, PinGeo>();
+  private layoutQueued = false;
   private label: HTMLElement | null = null;
+  private labelRec: { c: ChangeView; m: MarkRecord } | null = null;
   private state: StoreState | null = null;
   private selection: { noteId: string | null; changeId: string | null } = { noteId: null, changeId: null };
   private recordingId: string | null = null;
@@ -53,6 +68,7 @@ export class Canvas {
     this.view = view;
     this.generation++;
     this.offs.push(view.on('rendered', ({ page }) => this.onRendered(page)));
+    this.offs.push(view.on('zoom', () => this.queueLayout()));
   }
 
   detach(): void {
@@ -63,8 +79,12 @@ export class Canvas {
     this.pins.clear();
     this.marks.clear();
     this.rectCache.clear();
+    this.lineCache.clear();
+    this.pageLinesNow.clear();
+    this.geo.clear();
     this.label?.remove();
     this.label = null;
+    this.labelRec = null;
     this.view = null;
   }
 
@@ -99,6 +119,7 @@ export class Canvas {
   // ---------------------------------------------------------------- pins and boxes
 
   private renderPins(state: StoreState): void {
+    this.queueLayout();
     const live = new Set<string>();
     const byPage = new Map<number, NoteView[]>();
     for (const v of state.notes) {
@@ -133,20 +154,27 @@ export class Canvas {
       el?.remove();
       el = isBox ? this.buildBox(v.id) : this.buildPin(v.id);
       this.pins.set(v.id, el);
+      this.geo.delete(v.id);
     }
     const look = pinLook(v);
     const selected = this.selection.noteId === v.id;
-    const pin = isBox ? el.querySelector<HTMLElement>('.pin')! : el;
+    const recording = v.recording || this.recordingId === v.id;
+    const pin = el.querySelector<HTMLElement>('.pin')!;
     if (isBox) {
       el.style.left = pct(a.x); el.style.top = pct(a.y); el.style.width = pct(a.w); el.style.height = pct(a.h);
       el.className = `box look-${look}${selected ? ' selected' : ''}${v.note.anchorStale ? ' stale' : ''}`;
       pin.className = `pin look-${look}${selected ? ' selected' : ''}`;
     } else {
-      el.style.left = pct(a.x); el.style.top = pct(a.y);
-      el.className = `pin look-${look}${selected ? ' selected' : ''}${v.note.anchorStale ? ' stale' : ''}${v.recording || this.recordingId === v.id ? ' recording' : ''}`;
+      const kind = el.dataset.kind ?? 'pending';
+      const keep = ['dragging', 'placing'].filter((c) => el!.classList.contains(c));
+      el.className = [`note-pin is-${kind} look-${look}`, selected ? 'selected' : '', v.note.anchorStale ? 'stale' : '', recording ? 'recording' : '', ...keep].filter(Boolean).join(' ');
+      pin.className = `pin look-${look}${selected ? ' selected' : ''}${v.note.anchorStale ? ' stale' : ''}${recording ? ' recording' : ''}${pin.dataset.side ? ` ${pin.dataset.side}` : ''}`;
+      const ghost = el.querySelector<HTMLElement>('.pin-ghost')!;
+      if (!el.classList.contains('dragging') && !el.classList.contains('placing')) { ghost.style.left = pct(a.x); ghost.style.top = pct(a.y); }
+      ghost.querySelector('.ghost-body')!.textContent = String(v.number);
     }
     if (v.number >= 100) pin.classList.add('wide');
-    if (this.dropId === v.id) { pin.classList.add('drop'); this.dropId = null; }
+    if (this.dropId === v.id) { el.classList.add('drop'); pin.classList.add('drop'); this.dropId = null; }
     const body = pin.querySelector<HTMLElement>('.body')!;
     body.textContent = String(v.number);
     const badge = pinBadge(v);
@@ -161,9 +189,18 @@ export class Canvas {
     return el;
   }
 
+  /** A pin note: its number (the button, for clicks, keys and VoiceOver), the mark under the words, the dotted link,
+   *  and a teardrop ghost shown only while dragging. Laid out by layoutPins() once its line is known. */
   private buildPin(id: string): HTMLElement {
-    const el = h('button.pin', { type: 'button', 'data-hit': 'pin', 'data-note': id }, h('span.body'));
-    this.wireDrag(el, id, 'move');
+    const head = h('button.pin', { type: 'button', 'data-hit': 'pin', 'data-note': id }, h('span.body'));
+    const mark = h('span.pin-mark', { 'data-hit': 'pin', 'aria-hidden': 'true' });
+    const link = h('span.pin-link', { 'aria-hidden': 'true' });
+    const ghost = h('span.pin-ghost', { 'aria-hidden': 'true' }, h('span.ghost-body'));
+    const el = h('div.note-pin.is-pending', { 'data-note': id, 'data-kind': 'pending' }, link, mark, head, ghost);
+    this.wireDrag(head, el, id);
+    this.wireDrag(mark, el, id);
+    // Words still being found for a new note: don't leave it unseen for long.
+    setTimeout(() => { if (el.isConnected && el.dataset.kind === 'pending') this.applyGeo(el, null); }, 400);
     return el;
   }
 
@@ -171,13 +208,14 @@ export class Canvas {
     const pin = h('button.pin', { type: 'button', 'data-hit': 'pin', 'data-note': id }, h('span.body'));
     const el = h('div.box', { 'data-hit': 'box', 'data-note': id }, pin,
       ...(['nw', 'ne', 'sw', 'se'] as const).map((c) => h(`span.handle.${c}`, { 'data-corner': c, 'aria-hidden': 'true' })));
-    this.wireDrag(el, id, 'move');
+    this.wireDrag(el, el, id);
     return el;
   }
 
-  /** Dragging a pin or box moves it; a box corner resizes it. A press without movement selects the note. */
-  private wireDrag(el: HTMLElement, id: string, _mode: 'move'): void {
-    el.addEventListener('pointerdown', (e) => {
+  /** Dragging a pin (its number or its mark) or a box moves it; a box corner resizes it. A press without movement
+   *  selects the note. While a pin is dragged, a teardrop at the pointer shows where it will go. */
+  private wireDrag(handle: HTMLElement, el: HTMLElement, id: string): void {
+    handle.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || !this.view || !this.state) return;
       e.stopPropagation();
       const v = this.state.byId.get(id);
@@ -189,7 +227,8 @@ export class Canvas {
       const x0 = e.clientX, y0 = e.clientY;
       let moved = false;
       let current: Point | Box = start;
-      el.setPointerCapture(e.pointerId);
+      const ghost = el.querySelector<HTMLElement>(':scope > .pin-ghost');
+      handle.setPointerCapture(e.pointerId);
       const onMove = (m: PointerEvent) => {
         const dx = (m.clientX - x0) / rect.width, dy = (m.clientY - y0) / rect.height;
         if (!moved && Math.hypot(m.clientX - x0, m.clientY - y0) < DRAG_MOVE) return;
@@ -200,26 +239,114 @@ export class Canvas {
           else current = { x: clamp(start.x + dx, 0, 1 - start.w), y: clamp(start.y + dy, 0, 1 - start.h), w: start.w, h: start.h };
           el.style.left = pct(current.x); el.style.top = pct(current.y);
           el.style.width = pct((current as Box).w); el.style.height = pct((current as Box).h);
-        } else {
+        } else if (ghost) {
           current = { x: clamp(start.x + dx, 0, 1), y: clamp(start.y + dy, 0, 1) };
-          el.style.left = pct(current.x); el.style.top = pct(current.y);
+          ghost.style.left = pct(current.x); ghost.style.top = pct(current.y);
         }
       };
       const onUp = () => {
-        el.removeEventListener('pointermove', onMove);
-        el.removeEventListener('pointerup', onUp);
-        el.removeEventListener('pointercancel', onUp);
+        handle.removeEventListener('pointermove', onMove);
+        handle.removeEventListener('pointerup', onUp);
+        handle.removeEventListener('pointercancel', onUp);
+        if (!moved) { this.ev.selectNote(id); return; }
         el.classList.remove('dragging');
-        if (moved) this.ev.move(id, current);
-        else this.ev.selectNote(id);
+        if (JSON.stringify(current) === JSON.stringify(start)) { this.queueLayout(); return; }
+        // A pin keeps its ghost until it is laid out at the new spot (the next render does that; the timer is a
+        // backstop).
+        if (!('w' in start)) { el.classList.add('placing'); setTimeout(() => this.queueLayout(), 300); }
+        this.ev.move(id, current);
       };
-      el.addEventListener('pointermove', onMove);
-      el.addEventListener('pointerup', onUp);
-      el.addEventListener('pointercancel', onUp);
+      handle.addEventListener('pointermove', onMove);
+      handle.addEventListener('pointerup', onUp);
+      handle.addEventListener('pointercancel', onUp);
     });
-    el.addEventListener('keydown', (e) => {
+    handle.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); this.ev.selectNote(id); }
     });
+  }
+
+  // ---------------------------------------------------------------- laying out pin notes
+
+  /** The page's lines of text (page fractions, one rectangle per line and column). */
+  private pageLines(page: number): Promise<Box[]> {
+    let p = this.lineCache.get(page);
+    if (!p) {
+      const view = this.view;
+      p = view ? view.doc.pageItems(page).then((t) => view.rangeRects(page, 0, t.text.length)).catch(() => []) : Promise.resolve([]);
+      this.lineCache.set(page, p);
+      void p.then((ls) => { if (this.lineCache.get(page) === p) this.pageLinesNow.set(page, ls); });
+    }
+    return p;
+  }
+
+  private queueLayout(): void {
+    if (this.layoutQueued) return;
+    this.layoutQueued = true;
+    queueMicrotask(() => { this.layoutQueued = false; void this.layoutPins(); });
+  }
+
+  /** Puts every pin note's number, mark and link in place, page by page. */
+  private async layoutPins(): Promise<void> {
+    const view = this.view, state = this.state;
+    if (!view || !state) return;
+    const gen = this.generation;
+    const byPage = new Map<number, NoteView[]>();
+    for (const v of state.notes) {
+      const a = v.note.anchor;
+      if (v.note.page === null || !a || 'w' in a || !this.pins.has(v.id)) continue;
+      byPage.set(v.note.page, [...(byPage.get(v.note.page) ?? []), v]);
+    }
+    await Promise.all([...byPage].map(async ([page, notes]) => {
+      const lines = await this.pageLines(page);
+      const own = await Promise.all(notes.map((v) => {
+        const c = v.note.context;
+        return c && (c.kind === 'sentence' || c.kind === 'row') && c.end > c.start ? this.rects(page, c.start, c.end) : Promise.resolve([]);
+      }));
+      if (gen !== this.generation || this.view !== view) return;
+      let box: DOMRect;
+      try { box = view.pageBox(page).getBoundingClientRect(); } catch { return; }
+      if (!box.width || !box.height) return;
+      const plan = layoutPage(notes.map((v, i) => ({ id: v.id, at: v.note.anchor as Point, own: own[i]! })), lines, box.width, box.height);
+      for (const [id, g] of plan) {
+        const el = this.pins.get(id);
+        if (el) this.applyGeo(el, g);
+      }
+    }));
+    this.relabel();
+  }
+
+  /** Styles one pin note from its plan (null: the teardrop at the spot). */
+  private applyGeo(el: HTMLElement, g: PinPlan | null): void {
+    const id = el.dataset.note!;
+    const head = el.querySelector<HTMLElement>(':scope > .pin')!;
+    const mark = el.querySelector<HTMLElement>(':scope > .pin-mark')!;
+    const link = el.querySelector<HTMLElement>(':scope > .pin-link')!;
+    const a = this.state?.byId.get(id)?.note.anchor;
+    if (!a || 'w' in a) return;
+    const kind = g?.kind ?? 'tear';
+    el.dataset.kind = kind;
+    el.classList.remove('is-pending', 'is-margin', 'is-flag', 'is-tear', 'placing');
+    el.classList.add(`is-${kind}`);
+    head.classList.remove('side-l', 'side-r');
+    delete head.dataset.side;
+    if (!g || g.kind === 'tear') {
+      head.style.left = pct(a.x); head.style.top = pct(a.y);
+      mark.hidden = true; link.hidden = true;
+      if (g) this.geo.set(id, { kind: 'tear', head: g.headBox, mark: null });
+      else this.geo.delete(id);
+      return;
+    }
+    head.style.left = g.head.left; head.style.top = g.head.top;
+    if (g.side) { head.classList.add(`side-${g.side}`); head.dataset.side = `side-${g.side}`; }
+    mark.hidden = false;
+    mark.style.left = g.mark.left; mark.style.top = g.mark.top;
+    mark.style.setProperty('--bar', `${g.mark.bar}px`);
+    mark.style.setProperty('--notch', `${g.mark.notch}px`);
+    if (g.link) {
+      link.hidden = false;
+      link.style.left = g.link.left; link.style.top = g.link.top; link.style.width = g.link.width;
+    } else link.hidden = true;
+    this.geo.set(id, { kind: g.kind, head: g.headBox, mark: g.markBox });
   }
 
   // ---------------------------------------------------------------- placing notes
@@ -278,11 +405,13 @@ export class Canvas {
     return p;
   }
 
-  private onRendered(_page: number): void {
+  private onRendered(page: number): void {
     // Text layers can change size once drawn; measure again.
     this.rectCache.clear();
+    this.lineCache.delete(page);
     for (const m of this.marks.values()) m.key = '';
     if (this.state) void this.renderMarks(this.state);
+    this.queueLayout();
   }
 
   private async renderMarks(state: StoreState): Promise<void> {
@@ -310,7 +439,16 @@ export class Canvas {
       if (isCur) currentRecord = { c, m };
     }));
     if (gen !== this.generation) return;
+    this.labelRec = currentRecord;
+    const rec = currentRecord as { c: ChangeView; m: MarkRecord } | null;
+    if (rec) await this.pageLines(rec.m.page);
+    if (gen !== this.generation || this.labelRec !== currentRecord) return;
     this.placeLabel(currentRecord);
+  }
+
+  /** Places the red label again once the pins have moved (they come out of its way). */
+  private relabel(): void {
+    if (this.labelRec && this.label) this.placeLabel(this.labelRec);
   }
 
   private async hunkRects(page: number, start: number, end: number): Promise<Box[]> {
@@ -403,28 +541,47 @@ export class Canvas {
     const x = clamp(anchorRect.x - 6 / box.width, 0.005, 0.995 - lw);
     const pins = this.pinBoxes(m.page, box);
     const marks = flat;
-    const fits = (b: Box) => b.y >= 0 && b.y + b.h <= 1 && !pins.some((p) => overlap(p, b)) && !marks.some((r) => overlap(r, b));
+    const inPage = (b: Box) => b.x >= 0.004 && b.x + b.w <= 0.996 && b.y >= 0 && b.y + b.h <= 1;
+    const fits = (b: Box) => inPage(b) && !pins.some((p) => overlap(p, b)) && !marks.some((r) => overlap(r, b));
     const right = Math.max(...flat.map((r) => r.x + r.w));
+    // First choice: the page margin beside the line, when the label fits there whole (D13). Long ones go below.
+    const lines = this.pageLinesNow.get(m.page) ?? [];
+    const midY = anchorRect.y + anchorRect.h / 2 - lh / 2;
+    const margin: Box[] = [];
+    if (lines.length) {
+      const blockR = Math.max(...lines.map((r) => r.x + r.w)), blockL = Math.min(...lines.map((r) => r.x));
+      const side = (anchorRect.x + right) / 2 > (blockL + blockR) / 2 ? 'r' : 'l';
+      const atR: Box = { x: blockR + 10 / box.width, y: midY, w: lw, h: lh };
+      const atL: Box = { x: blockL - 10 / box.width - lw, y: midY, w: lw, h: lh };
+      margin.push(...(side === 'r' ? [atR, atL] : [atL, atR]));
+    }
     const candidates: Box[] = [
+      ...margin,
       { x, y: lineBottom + gap, w: lw, h: lh },
+      // just below a note's mark under the same words
+      { x, y: lineBottom + 8 / box.height, w: lw, h: lh },
       { x, y: lineTop - gap - lh, w: lw, h: lh },
-      { x: Math.min(right + 8 / box.width, 0.995 - lw), y: anchorRect.y + anchorRect.h / 2 - lh / 2, w: lw, h: lh },
+      { x: Math.min(right + 8 / box.width, 0.995 - lw), y: midY, w: lw, h: lh },
       { x, y: lineBottom + gap + 22 / box.height, w: lw, h: lh },
     ];
-    const pos = candidates.find(fits) ?? candidates[0]!;
+    const pos = candidates.find(fits) ?? candidates[margin.length]!;
     label.style.left = pct(pos.x);
     label.style.top = pct(pos.y);
     label.style.visibility = '';
     this.label = label;
   }
 
+  /** Everything of the notes on a page that a red label must keep clear of: numbers, marks under the words, tabs. */
   private pinBoxes(page: number, box: DOMRect): Box[] {
     const out: Box[] = [];
+    const pad = (b: Box, px: number): Box => ({ x: b.x - px / box.width, y: b.y - px / box.height, w: b.w + 2 * px / box.width, h: b.h + 2 * px / box.height });
     for (const v of this.state?.notes ?? []) {
       if (v.note.page !== page || !v.note.anchor) continue;
       const a = v.note.anchor;
       const pw = (PIN + 4) / box.width, ph = (PIN + 4) / box.height;
-      if ('w' in a) out.push({ x: a.x - 6 / box.width, y: a.y - 22 / box.height, w: pw, h: ph });
+      const g = this.geo.get(v.id);
+      if ('w' in a) out.push({ x: a.x - (HIT + 4) / box.width, y: a.y - (HIT + 4) / box.height, w: (HIT + 4) / box.width, h: (HIT + 4) / box.height });
+      else if (g) { out.push(pad(g.head, 2)); if (g.mark) out.push(pad(g.mark, 2)); }
       else out.push({ x: a.x - pw, y: a.y - ph, w: pw, h: ph });
     }
     return out;

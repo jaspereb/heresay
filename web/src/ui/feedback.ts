@@ -1,4 +1,6 @@
 // Live announcements for VoiceOver, toasts (with Undo), notices (banners at the top of the canvas) and prefs.
+import type { Host, PrefKey, Prefs } from '../host/host.ts';
+import { validPref } from '../host/host.ts';
 import { h } from './dom.ts';
 import { icon, type IconName } from './icons.ts';
 
@@ -29,39 +31,64 @@ export interface ToastAction { label: string; run: () => void }
 export class Toasts {
   readonly el: HTMLElement;
   private timers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+  private checks = new Map<HTMLElement, () => boolean>();
+  private listeners = new Set<() => void>();
 
   constructor() {
     this.el = h('div.toasts', { role: 'region', 'aria-label': 'Messages' });
   }
+
+  get count(): number { return this.el.childElementCount; }
+
+  /** Calls `cb` whenever a toast comes or goes. */
+  onChange(cb: () => void): () => void { this.listeners.add(cb); return () => { this.listeners.delete(cb); }; }
 
   /** Removes every toast (a new round: their Undo no longer applies). */
   clear(): void {
     for (const t of [...this.el.children] as HTMLElement[]) this.remove(t);
   }
 
-  /** Shows a toast for `ms` (6 s by default; longer with an action). The newest replaces any older one with the same key. */
-  show(text: string, action?: ToastAction, opts: { ms?: number; key?: string } = {}): () => void {
+  /** Shows a toast for `ms` (6 s by default; longer with an action). The newest replaces any older one with the same key.
+   *  `valid`: the action still does what its label says; when it stops being true the button goes (see refresh()). */
+  show(text: string, action?: ToastAction, opts: { ms?: number; key?: string; valid?: () => boolean } = {}): () => void {
     if (opts.key) for (const t of [...this.el.children] as HTMLElement[]) if (t.dataset.key === opts.key) this.remove(t);
     while (this.el.children.length >= 3) this.remove(this.el.firstElementChild as HTMLElement);
     const t = h('div.toast', { role: 'status', 'data-key': opts.key ?? null }, h('span', null, text));
     if (action) {
-      t.append(h('button.t-act', { type: 'button', onclick: () => { action.run(); this.remove(t); } }, action.label));
+      t.append(h('button.t-act', { type: 'button', onclick: () => { if (!opts.valid || opts.valid()) action.run(); this.remove(t); } }, action.label));
+      if (opts.valid) this.checks.set(t, opts.valid);
     } else t.classList.add('plain');
     this.el.append(t);
     announce(action ? `${text}. ${action.label} is available.` : text);
     const ms = opts.ms ?? (action ? 8000 : 4000);
     const timer = setTimeout(() => this.remove(t), ms);
-    t.addEventListener('pointerenter', () => clearTimeout(timer));
+    t.addEventListener('pointerenter', () => clearTimeout(this.timers.get(t)));
     t.addEventListener('pointerleave', () => this.timers.set(t, setTimeout(() => this.remove(t), 2500)));
     this.timers.set(t, timer);
+    this.changed();
     return () => this.remove(t);
+  }
+
+  /** Takes the button off toasts whose action no longer applies (an Undo after something else was done). */
+  refresh(): void {
+    for (const [t, valid] of this.checks) {
+      if (valid()) continue;
+      this.checks.delete(t);
+      t.querySelector('.t-act')?.remove();
+      t.classList.add('plain');
+    }
   }
 
   private remove(t: HTMLElement): void {
     clearTimeout(this.timers.get(t));
     this.timers.delete(t);
+    this.checks.delete(t);
+    if (!t.isConnected) return;
     t.remove();
+    this.changed();
   }
+
+  private changed(): void { for (const cb of this.listeners) cb(); }
 }
 
 // ---------------------------------------------------------------- notices
@@ -132,15 +159,26 @@ function same(a: NoticeSpec, b: NoticeSpec): boolean {
 
 // ---------------------------------------------------------------- prefs
 
-/** Small preferences kept in localStorage. The Mac app's web view has no persistent storage, so there they last until
- *  the app quits. */
-export const prefs = {
-  get(key: 'hideCopied' | 'agentChoice' | 'primerShown'): string | null {
-    try { return localStorage.getItem(`heresay.${key}`); } catch { return memory.get(key) ?? null; }
-  },
-  set(key: 'hideCopied' | 'agentChoice' | 'primerShown', value: string): void {
-    memory.set(key, value);
-    try { localStorage.setItem(`heresay.${key}`, value); } catch { /* memory only */ }
-  },
-};
-const memory = new Map<string, string>();
+/** The page's remembered choices. They come with hello() and are saved through the host (the Mac app keeps them in
+ *  UserDefaults, since its web view has no lasting storage; the demo uses localStorage). */
+class PrefStore {
+  private values: Prefs = {};
+  private host: Host | null = null;
+
+  init(host: Host, values: Prefs | undefined): void {
+    this.host = host;
+    this.values = {};
+    for (const [k, v] of Object.entries(values ?? {})) if (validPref(k, v)) (this.values as Record<string, unknown>)[k] = v;
+  }
+
+  get<K extends PrefKey>(key: K): Prefs[K] {
+    return this.values[key];
+  }
+
+  set<K extends PrefKey>(key: K, value: NonNullable<Prefs[K]>): void {
+    if (!validPref(key, value) || this.values[key] === value) return;
+    this.values[key] = value;
+    void this.host?.setPref(key, value).catch(() => { /* kept for this window only */ });
+  }
+}
+export const prefs = new PrefStore();

@@ -4,7 +4,7 @@ import type { Hello, Host } from './host/host.ts';
 import { PdfError } from './pdf/viewer.ts';
 import { h } from './ui/dom.ts';
 import { COPY } from './ui/copy.ts';
-import { mountAnnouncer } from './ui/feedback.ts';
+import { mountAnnouncer, prefs } from './ui/feedback.ts';
 import { startScreen } from './ui/start.ts';
 import { ReviewApp } from './ui/app.ts';
 
@@ -22,6 +22,7 @@ export async function startApp(host: Host): Promise<void> {
   } catch {
     hello = { version: __HERESAY_VERSION__, macOS: null, locale: navigator.language, speech: 'unavailable', firstRun: false, claudeDesktopInstalled: false };
   }
+  prefs.init(host, hello.prefs);
 
   let app: ReviewApp | null = null;
   const showStart = async (error?: { text: string; retry: boolean }) => {

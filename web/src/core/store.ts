@@ -234,6 +234,9 @@ export interface Store {
   /** Start round N+1 from the incoming PDF: carries notes, builds the Check list and text.json, files the round through
    *  host.startRound(), then loads the new round. Throws the host's error (E_RECORDING, E_PDF_CHANGED). */
   startNextRound(incoming: StoreDoc & { readonly sha256: string }): Promise<Session>;
+  /** Notes and replies whose words are still being transcribed. startNextRound() refuses (E_TRANSCRIBING) until both
+   *  are 0, since a carried reply keeps only its text. */
+  transcribing(): { notes: number; replies: number };
   /** Check list › [Add a note]: an unsent whole-document note saying the accepted change is missing. */
   addCheckNote(change: ChangeId): { id: NoteId; number: number };
 
@@ -322,6 +325,9 @@ class ReviewStore implements Store {
   #active = new Map<string, Active>();
   #maxTake = new Map<NoteId, number>();
   #contentChanged = new Set<NoteId>();
+  /** Notes whose rev this window raised past sentRev only to add this unsent reply. Removing that reply may lower the
+   *  rev again; nothing else may (after a reload this is empty, so an edit made before it is never marked sent). */
+  #replyBump = new Map<NoteId, string>();
   #items = new Map<number, PageItems>();
   #pending = new Set<Promise<unknown>>();
   #crops = new Map<NoteId, { key: string; png: Promise<string | null>; go: () => void }>();
@@ -740,7 +746,8 @@ class ReviewStore implements Store {
         n.transcript = structuredClone(want.transcript);
         n.audio = structuredClone(want.audio);
         if (want.anchorStale) n.anchorStale = true; else delete n.anchorStale;
-        const canRestore = was && n.rev === was.rev && n.sentRev <= want.rev && n.replies.every(r => r.rev <= want.rev);
+        // Only an unsent note can get its old rev back: after a Send, a visible change must read "Not sent" again.
+        const canRestore = was && n.rev === was.rev && n.rev > n.sentRev && n.sentRev <= want.rev && n.replies.every(r => r.rev <= want.rev);
         if (canRestore) n.rev = want.rev;
         else if (visible) this.#bump(n, 'content');
       });
@@ -761,16 +768,18 @@ class ReviewStore implements Store {
     const text = d.text === null ? null : cleanText(d.text.trim());
     for (const n of this.#notes.notes) {
       if (n.audio?.id === d.audioId) {
+        const words = { text: text ?? '', state: text === null ? 'failed' as const : 'done' as const, edited: false,
+          engine: d.engine || null, locale: d.locale || null };
+        // Undo snapshots taken while the words were on their way get them too, even when the note was typed over
+        // meanwhile: undoing that edit should bring back the words, not "Transcribing…".
+        this.#undo.patchNotes((_, c) => { if (c.audio?.id === d.audioId && c.transcript.state === 'pending') c.transcript = { ...words }; });
         if (n.transcript.state !== 'pending') return;
         const keep = n.transcript.edited && n.transcript.text.trim() !== '';
-        const t = keep ? { ...n.transcript, state: 'done' as const }
-          : { text: text ?? '', state: text === null ? 'failed' as const : 'done' as const, edited: false,
-              engine: d.engine || null, locale: d.locale || null };
+        const t = keep ? { ...n.transcript, state: 'done' as const } : words;
         this.#update(n.id, m => {
           if (!keep && m.transcript.text !== t.text) this.#bump(m, 'content');
           m.transcript = t;
         });
-        this.#undo.patchNotes((_, c) => { if (c.audio?.id === d.audioId && c.transcript.state === 'pending') c.transcript = { ...t }; });
         this.#dirtyNow();
         return;
       }
@@ -947,6 +956,7 @@ class ReviewStore implements Store {
     const taken = new Set(this.#notes.notes.flatMap(n => n.replies.map(r => r.id)));
     const replyId = newReplyId(taken);
     this.#update(id, n => {
+      if (n.sentRev > 0 && n.rev === n.sentRev && !this.#contentChanged.has(n.id)) this.#replyBump.set(n.id, replyId);
       this.#bump(n, 'reply');
       const r: Reply = { id: replyId, rev: Math.max(2, n.rev), text, audio: record ? replyId : null };
       if (n.rev < 2) n.rev = 2;
@@ -972,8 +982,10 @@ class ReviewStore implements Store {
     this.#update(noteId, n => {
       n.replies = n.replies.filter(r => r.id !== replyId && r.audio !== replyId);
       const unsent = n.replies.some(r => r.rev > n.sentRev);
-      if (!unsent && n.sentRev > 0 && n.rev === n.sentRev + 1 && !this.#contentChanged.has(n.id)) n.rev = n.sentRev;
+      const onlyThisReply = this.#replyBump.get(n.id) === replyId && !this.#contentChanged.has(n.id);
+      if (!unsent && onlyThisReply && n.sentRev > 0 && n.rev === n.sentRev + 1) n.rev = n.sentRev;
     });
+    if (this.#replyBump.get(noteId) === replyId) this.#replyBump.delete(noteId);
     this.#dirtyNow();
   }
 
@@ -1137,6 +1149,7 @@ class ReviewStore implements Store {
       if (png === null) continue;
       try { await this.#host.writeCrop(n.id, png); crops.set(n.id, `crops/${n.id}.png`); } catch { /* sent without a picture */ }
     }
+    const undoSend = this.#sendRestorer(drafts.map(n => n.id));
     for (const n of drafts) {
       this.#update(n.id, m => {
         m.sentRev = m.rev;
@@ -1144,22 +1157,44 @@ class ReviewStore implements Store {
       });
       this.#contentChanged.delete(n.id);
     }
+    this.#replyBump.clear();
     this.#notes = { ...this.#notes, send: { seq: (this.#notes.send?.seq ?? 0) + 1, next: 'answer' } };
     this.#repliedAt = null;
     this.#dirtyNow();
-    await this.flush();
+    try { await this.flush(); } catch (e) { undoSend(); throw e; }
     const message = this.message('answer');
     return { message, notes, replies, accepted: this.state.accepted, copied: await this.#copy(message) };
+  }
+
+  /** What send() and makeNextVersion() change, so a hand-off whose save fails can be taken back whole: nothing is
+   *  marked sent that notes.json doesn't say was sent. */
+  #sendRestorer(ids: NoteId[]): () => void {
+    const send = this.#notes.send ? { ...this.#notes.send } : null;
+    const repliedAt = this.#repliedAt;
+    const changed = new Set(this.#contentChanged);
+    const bumps = new Map(this.#replyBump);
+    const was = new Map(ids.map(id => { const n = this.#note(id); return [id, { sentRev: n.sentRev, crop: n.crop }] as const; }));
+    return () => {
+      for (const [id, w] of was) this.#update(id, m => { m.sentRev = w.sentRev; m.crop = w.crop; });
+      this.#notes = { ...this.#notes, send };
+      this.#repliedAt = repliedAt;
+      this.#contentChanged = changed;
+      this.#replyBump = bumps;
+      this.#dirty = true;
+      this.#reindex();
+      this.#changed();
+    };
   }
 
   async makeNextVersion(): Promise<HandOff> {
     this.#writable();
     const accepted = this.state.accepted;
     if (accepted === 0) throw new Error('E_NOTHING: No accepted changes');
+    const undoSend = this.#sendRestorer([]);
     this.#notes = { ...this.#notes, send: { seq: (this.#notes.send?.seq ?? 0) + 1, next: 'apply' } };
     this.#repliedAt = null;
     this.#dirtyNow();
-    await this.flush();
+    try { await this.flush(); } catch (e) { undoSend(); throw e; }
     const message = this.message('apply');
     return { message, notes: 0, replies: 0, accepted, copied: await this.#copy(message) };
   }
@@ -1188,6 +1223,9 @@ class ReviewStore implements Store {
   async startNextRound(incoming: StoreDoc & { readonly sha256: string }): Promise<Session> {
     this.#writable();
     if (this.#active.size > 0) throw new Error('E_RECORDING: finish the recording first');
+    // A reply's words would be lost (its thread becomes `earlier`), so wait for every transcript.
+    const waiting = this.transcribing();
+    if (waiting.notes + waiting.replies > 0) throw new Error(`E_TRANSCRIBING: ${waiting.notes} notes and ${waiting.replies} replies are still being transcribed`);
     await this.flush();
     const newText = await incoming.textFile(incoming.sha256);
     const prepared = await prepareRound({
@@ -1208,12 +1246,23 @@ class ReviewStore implements Store {
     this.#items.clear();
     this.#crops.clear();
     this.#contentChanged.clear();
+    this.#replyBump.clear();
     this.#placed = new WeakMap();
     this.#reindex();
     this.#changed();
     void this.#preloadItems();
     await this.#loadAgent(true);
     return session;
+  }
+
+  transcribing(): { notes: number; replies: number } {
+    let notes = 0, replies = 0;
+    for (const n of this.#notes.notes) {
+      if (n.deleted) continue;
+      if (n.audio && n.transcript.state === 'pending') notes++;
+      replies += n.replies.filter(r => r.audio && r.state === 'pending').length;
+    }
+    return { notes, replies };
   }
 
   #withItems(doc: StoreDoc): StoreDoc {

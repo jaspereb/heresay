@@ -7,8 +7,9 @@ import {
   changeLabel, diffPieces, hasReplies, labelText, noteLabel, pinBadge, pinLook, reviewItems, reviewPosition, statusWord, stepItem,
 } from '../../src/ui/model.ts';
 import {
-  checkSummary, makeVersionLabel, makeVersionSecond, pageHeader, pasteInstruction, repliedToast, reviewCounts, sendLabel,
-  subtitle, undecidedWarning, waitingForVersion, waitingLine,
+  agentDisplayName, checkSummary, makeVersionLabel, makeVersionSecond, pageHeader, pasteInstruction, repliedToast, reviewCounts,
+  sendLabel, startRoundLabel, stillTranscribingBeforeVersion, subtitle, undecidedWarning, waitingForVersion,
+  waitingForVersionButton, waitingLine,
 } from '../../src/ui/copy.ts';
 import { ago, ellipsize, formatDuration, plural } from '../../src/ui/dom.ts';
 
@@ -129,7 +130,26 @@ test('SPEC copy builders', () => {
   assert.match(checkSummary(3, 0), /3 found/);
   assert.equal(pageHeader(2, 3), 'Page 2 · 3 notes');
   assert.equal(reviewCounts(5, 12), '5 to review · 12 done');
-  assert.match(subtitle(1, 3, 'Saved'), /^Round 1 · 3 notes · Saved$/);
+  // "version" everywhere the user reads it (D8); none for nothing (D11); one change, one note (D9).
+  assert.equal(subtitle(1, 3, 'Saved'), 'Version 1 · 3 notes · Saved');
+  assert.equal(subtitle(2, 0, 'Saved'), 'Version 2 · No notes yet');
+  assert.equal(sendLabel(0, 0, false), 'Send to agent');
+  assert.equal(sendLabel(0, 0, true), 'Send to demo agent');
+  assert.equal(startRoundLabel(2), 'Review version 2');
+  assert.equal(undecidedWarning(1, 2), '1 change is still undecided. It won\'t be in version 2. Its note moves to version 2 as an unsent note.');
+  assert.equal(undecidedWarning(3, 2), '3 changes are still undecided. They won\'t be in version 2. Their notes move to version 2 as unsent notes.');
+  assert.equal(waitingForVersionButton(3), 'Waiting for version 3…');
+  assert.equal(stillTranscribingBeforeVersion(0, 1), '1 reply is still being transcribed. Try again when the words arrive.');
+  assert.equal(stillTranscribingBeforeVersion(2, 1), '2 notes and 1 reply are still being transcribed. Try again when the words arrive.');
+});
+
+test('agent names are shown safely and short (R13)', () => {
+  assert.equal(agentDisplayName('Claude Code'), 'Claude Code');
+  assert.equal(agentDisplayName('  Two\n  lines  '), 'Two lines');
+  const long = agentDisplayName('An agent with a name far longer than anybody should ever need');
+  assert.equal(long.length, 40);
+  assert.ok(long.endsWith('…'));
+  assert.notEqual(agentDisplayName('a\u202Eevil'), 'a\u202Eevil');
 });
 
 test('small formatters', () => {
@@ -139,4 +159,11 @@ test('small formatters', () => {
   assert.equal(ago(0, 10_000), 'just now');
   assert.equal(ago(0, 120_000), '2 min ago');
   assert.equal(ellipsize('abcdef', 4), 'abc…');
+});
+
+test('Connect shows the Claude Code command with the path on its own line (D14)', async () => {
+  const { pathOnOwnLine } = await import('../../src/ui/connect.ts');
+  const cmd = 'claude mcp add --transport stdio --scope user heresay -- "/Applications/Heresay.app/Contents/MacOS/heresay-mcp"';
+  assert.equal(pathOnOwnLine(cmd), 'claude mcp add --transport stdio --scope user heresay -- \\\n  "/Applications/Heresay.app/Contents/MacOS/heresay-mcp"');
+  assert.equal(pathOnOwnLine('no separator'), 'no separator');
 });

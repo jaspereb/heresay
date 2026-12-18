@@ -10,7 +10,7 @@ test('the sample opens with three unsent notes, under the CSP, with nothing off-
   await expect(page.getByTestId('hint')).toHaveText('Click the page to add your own note. Here you type; in the Mac app you speak.');
   await expect(page.getByTestId('send')).toContainText('Send 3 notes to demo agent');
   await expect(page.getByTestId('doc-name')).toHaveText('Riverbend grant application.pdf');
-  await expect(page.getByTestId('doc-sub')).toHaveText('Round 1 · 3 notes · Saved');
+  await expect(page.getByTestId('doc-sub')).toHaveText('Version 1 · 3 notes · Saved');
   for (const n of [1, 2, 3]) await expect(row(page, n).getByTestId('status')).toHaveText('Not sent');
   await expect(pin(page, 2)).toHaveAccessibleName('Note 2, page 1: Is the volunteer number right? Page 2 says 58. Not sent.');
   await expect(page.locator('.group-head').first()).toHaveText('Page 1 · 3 notes');
@@ -134,15 +134,15 @@ test('the whole loop: send, review red ink, reply, make version 2, start round 2
   await expect(page.getByTestId('make-version')).toContainText('3 accepted changes');
   await expect(page.getByTestId('make-version')).not.toContainText('copies');
 
-  // Make version 2 → the demo "rebuilds" → banner → Start round 2 → Check list
+  // Make version 2 → the demo "rebuilds" → banner → Review version 2 → Check list
   await page.getByTestId('make-version').click();
   await expect(page.getByTestId('waiting')).toContainText('Waiting for version 2');
   const banner = page.locator('.notice').filter({ hasText: 'A new version is ready.' });
   await expect(banner).toBeVisible({ timeout: 10_000 });
-  await banner.getByRole('button', { name: 'Start round 2' }).click();
-  await expect(page.getByTestId('doc-sub')).toHaveText(/^Round 2 · /);
+  await banner.getByRole('button', { name: 'Review version 2' }).click();
+  await expect(page.getByTestId('doc-sub')).toHaveText(/^Version 2 · /);
   await expect(page.getByTestId('check-list')).toContainText('Changes you accepted: 3 found');
-  await expect(announcer(page)).toHaveText('Round 2 started');
+  await expect(announcer(page)).toHaveText('Reviewing version 2');
   // nothing has been sent in round 2, and round 1's toasts are gone
   await expect(page.getByTestId('waiting')).toHaveCount(0);
   await expect(page.getByTestId('doc-sub')).not.toContainText('waiting');
@@ -191,18 +191,19 @@ test('drag to mark an area makes a box note; drag a pin to move it', async ({ pa
   await expect(page.locator('.hs-page .box')).toHaveCount(1);
   await expect(rows(page)).toHaveCount(4);
 
-  // drag pin 3 a little to the right: same note, new spot
+  // drag pin 3's number a little to the left: same note, new spot (the number stays in the margin, the mark moves)
   await pin(page, 3).scrollIntoViewIfNeeded();
+  const mark = (n: number) => pin(page, n).evaluate((el) => (el.closest('.note-pin')!.querySelector('.pin-mark') as HTMLElement).style.left);
   const p = (await pin(page, 3).boundingBox())!;
-  const before = await pin(page, 3).evaluate((el) => (el as HTMLElement).style.left);
+  const before = await mark(3);
   await page.mouse.move(p.x + p.width / 2, p.y + p.height / 2);
   await page.mouse.down();
-  await page.mouse.move(p.x + 60, p.y + p.height / 2, { steps: 6 });
+  await page.mouse.move(p.x - 60, p.y + p.height / 2, { steps: 6 });
   await page.mouse.up();
-  await expect.poll(() => pin(page, 3).evaluate((el) => (el as HTMLElement).style.left)).not.toBe(before);
+  await expect.poll(() => mark(3)).not.toBe(before);
   await expect(rows(page)).toHaveCount(4);
   await page.keyboard.press('ControlOrMeta+z');
-  await expect.poll(() => pin(page, 3).evaluate((el) => (el as HTMLElement).style.left)).toBe(before);
+  await expect.poll(() => mark(3)).toBe(before);
 });
 
 test('Make version with undecided changes asks first', async ({ page }) => {
@@ -212,7 +213,7 @@ test('Make version with undecided changes asks first', async ({ page }) => {
   await page.keyboard.press('a');
   await page.getByTestId('make-version').click();
   const sheet = page.getByRole('dialog');
-  await expect(sheet).toContainText('1 change is still undecided. It won\'t be in version 2. Its note moves to round 2 as unsent notes.');
+  await expect(sheet).toContainText('1 change is still undecided. It won\'t be in version 2. Its note moves to version 2 as an unsent note.');
   await sheet.getByRole('button', { name: 'Keep reviewing' }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByTestId('waiting')).toHaveCount(0);

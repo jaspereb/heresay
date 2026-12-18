@@ -69,6 +69,7 @@ export function fakeHost(files: Record<string, string> = {}): FakeHost {
     connectInfo: async () => ({ helperPath: '', canConnect: false, claudeCode: '', codex: '', mcpJson: '' }),
     addToClaudeDesktop: async () => {},
     moveToApplications: async () => {},
+    setPref: async () => {},
     on(e, cb) {
       let set = listeners.get(e);
       if (!set) listeners.set(e, (set = new Set()));

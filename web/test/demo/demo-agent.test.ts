@@ -28,7 +28,7 @@ test('nothing to do before the first Send', () => {
 test('the first Send gets two changes and a question, each on its note', () => {
   const notes = send(state.notes);
   const a = turn(notes, null);
-  assert.equal(a.agent?.name, 'Demo agent (a script, not AI)');
+  assert.equal(a.agent?.name, 'Demo agent');
   assert.deepEqual(a.changes?.map((c) => [c.id, c.note, c.rev]), [['r1-c1', 1, 1], ['r1-c2', 3, 1]]);
   assert.deepEqual(a.messages?.map((m) => [m.id, m.note, m.kind]), [['r1-m1', 2, 'question']]);
   assert.deepEqual(a.finished, { send: 1, summary: '2 changes, 1 question' });

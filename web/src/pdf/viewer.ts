@@ -121,6 +121,9 @@ const DEFAULT_FIT_CAP = 1.25;
 const MAX_CANVASES = 12;
 /** Largest canvas, in pixels (WebKit refuses canvases over about 16.7 million). */
 const MAX_CANVAS_PIXELS = 16_000_000;
+/** Limits for what PDF.js itself decodes and draws (a hostile PDF can ask for huge images or patterns): images up
+ *  to 32 megapixels, and no canvas of its own (patterns, masks, groups) over 64 megapixels. */
+export const PDFJS_LIMITS = { maxImageSize: 32 * 1024 * 1024, canvasMaxAreaInBytes: 64 * 1024 * 1024 * 4 } as const;
 
 let workerSet = false;
 const asset = (rel: string) => new URL(rel, import.meta.url).href;
@@ -162,6 +165,7 @@ export async function loadPdf(source: { url: string } | { data: Uint8Array }): P
     standardFontDataUrl: asset('./pdfjs/standard_fonts/'),
     wasmUrl: asset('./pdfjs/wasm/'),
     iccUrl: asset('./pdfjs/iccs/'),
+    ...PDFJS_LIMITS,
   });
   let pdf: PDFDocumentProxy;
   try {

@@ -21,7 +21,7 @@ try {
     // Only the app: no demo strip, no toasts, no hint.
     await page.addStyleTag({ content: '.demo-strip, .toast, .toasts, [data-testid="hint"], .float-bottom { display: none !important; }' });
     await page.getByTestId('send').click();
-    await page.getByText('Demo agent (a script, not AI) replied', { exact: false }).first().waitFor();
+    await page.getByText('Demo agent replied', { exact: false }).first().waitFor();
     await page.keyboard.press('j');
     await page.waitForTimeout(600);
     await page.mouse.move(0, 0);

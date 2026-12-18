@@ -1,5 +1,5 @@
 // Every user-facing string from SPEC §4–9, word for word, in one place. Functions build the ones with numbers.
-import { plural } from './dom.ts';
+import { ellipsize, plural, visible } from './dom.ts';
 
 export const COPY = {
   // §4.1 toolbar
@@ -11,6 +11,7 @@ export const COPY = {
   // §4.2 placing notes and recording
   saveCancelHint: ['↩ Save', 'esc Cancel', 'or click the next spot'] as const,
   recording: 'Recording',
+  waitingForMic: 'Waiting for the microphone…',
   notHearing: (device: string | null) => `Not hearing anything. Check the microphone${device ? ` (${device})` : ''}.`,
   didntHear: "Didn't hear anything.",
   recordAgain: 'Record again',
@@ -44,6 +45,8 @@ export const COPY = {
   // §4.6 send
   sendSecondLine: 'Copies a message to paste into your agent',
   nothingToSend: 'Nothing new to send',
+  addANoteFirst: 'Add a note first',
+  noNotesYet: 'No notes yet',
   messageCopied: 'Message copied',
   copyAgain: 'Copy again',
   done: 'Done',
@@ -113,7 +116,7 @@ export const COPY = {
   noTextNotes: (n: number) => `${n === 1 ? '1 note has' : `${n} notes have`} no text.`,
   sendAnyway: 'Send anyway',
   typeThem: 'Type them',
-  otherRound: 'Your agent\'s reply file is for another round, so Heresay ignored it.',
+  otherRound: 'Your agent\'s reply file is for another version, so Heresay ignored it.',
 
   // §8 key copy
   savedNextTo: 'Saved next to the PDF',
@@ -125,6 +128,7 @@ export const COPY = {
 
 export function sendLabel(notes: number, replies: number, demo: boolean): string {
   const target = demo ? 'demo agent' : 'agent';
+  if (!notes && !replies) return `Send to ${target}`;
   if (notes && replies) return `Send ${plural(notes, 'note')} and ${plural(replies, 'reply', 'replies')} to ${target}`;
   if (replies) return `Send ${plural(replies, 'reply', 'replies')} to ${target}`;
   return `Send ${plural(notes, 'note')} to ${target}`;
@@ -157,17 +161,30 @@ export function makeVersionSecond(accepted: number, demo = false): string {
 }
 
 export function undecidedWarning(undecided: number, nextVersion: number): string {
-  const lead = undecided === 1 ? '1 change is still undecided. It won\'t' : `${undecided} changes are still undecided. They won't`;
-  const tail = undecided === 1 ? 'Its note moves' : 'Their notes move';
-  return `${lead} be in version ${nextVersion}. ${tail} to round ${nextVersion} as unsent notes.`;
+  if (undecided === 1) return `1 change is still undecided. It won't be in version ${nextVersion}. Its note moves to version ${nextVersion} as an unsent note.`;
+  return `${undecided} changes are still undecided. They won't be in version ${nextVersion}. Their notes move to version ${nextVersion} as unsent notes.`;
 }
 
 export function waitingForVersion(n: number): string {
   return `Waiting for version ${n} from your agent`;
 }
 
+/** The banner's button: round N reviews version N, and the app calls it a version everywhere (lead decision D8). */
 export function startRoundLabel(n: number): string {
-  return `Start round ${n}`;
+  return `Review version ${n}`;
+}
+
+/** The disabled big button while the agent makes the next version. */
+export function waitingForVersionButton(n: number): string {
+  return `Waiting for version ${n}…`;
+}
+
+/** Why Review version N waits: a reply's words would be lost if the version changed under it. */
+export function stillTranscribingBeforeVersion(notes: number, replies: number): string {
+  const what = notes && replies ? `${plural(notes, 'note')} and ${plural(replies, 'reply', 'replies')} are`
+    : replies ? (replies === 1 ? '1 reply is' : `${replies} replies are`)
+    : notes === 1 ? '1 note is' : `${notes} notes are`;
+  return `${what} still being transcribed. Try again when the words arrive.`;
 }
 
 export function checkSummary(found: number, missing: number): string {
@@ -200,5 +217,16 @@ export function decidedWord(accepted: number, rejected: number): string {
 }
 
 export function subtitle(round: number, notes: number, save: string): string {
-  return `Round ${round} · ${plural(notes, 'note')} · ${save}`;
+  if (notes === 0) return `Version ${round} · ${COPY.noNotesYet}${save === COPY.notSaved ? ` · ${save}` : ''}`;
+  return `Version ${round} · ${plural(notes, 'note')} · ${save}`;
+}
+
+/** The toolbar's second line while waiting or after a reply: "Version 2 · Claude Code replied 2 min ago". */
+export function versionLine(round: number, rest: string): string {
+  return `Version ${round} · ${rest}`;
+}
+
+/** A name an agent gave itself (agent.json), or one the UI chose: invisible characters shown, at most 40 characters. */
+export function agentDisplayName(name: string): string {
+  return ellipsize(visible(name.replace(/\s+/g, ' ').trim()), 40);
 }

@@ -292,6 +292,102 @@ test('a broken agent.json is retried, then reported with its line; bad items are
   s.destroy();
 });
 
+test('R2: undoing an edit after Send makes the note "Not sent" again', async () => {
+  const { s } = await fresh();
+  const a = s.addNote({ page: null }, { text: 'First words.' });
+  s.setText(a.id, 'Better words.');
+  await s.send();
+  assert.equal(s.state.byId.get(a.id)!.status, 'waiting');
+  s.undo();
+  const v = s.state.byId.get(a.id)!;
+  assert.equal(v.note.transcript.text, 'First words.');
+  assert.equal(v.status, 'draft', 'the agent has "Better words.", so the change must be sent');
+  assert.equal(v.note.rev, 2);
+  s.destroy();
+});
+
+test('R14: undoing a note typed over while its words were on their way brings back the words', async () => {
+  const { h, s } = await fresh();
+  const { id, audioId } = s.addNote({ page: null }, { record: true });
+  s.recorded({ audioId: audioId!, durationMs: 2000, peakDbfs: -12, silent: false });
+  s.setText(id, 'Typed while waiting.');
+  h.emit('transcript', { audioId: audioId!, text: 'The spoken words.', engine: 'E', locale: 'en-US' });
+  assert.equal(s.state.byId.get(id)!.note.transcript.text, 'Typed while waiting.', 'typed words win');
+  s.undo();
+  const t = s.state.byId.get(id)!.note.transcript;
+  assert.equal(t.state, 'done', 'not "Transcribing…" for ever');
+  assert.equal(t.text, 'The spoken words.');
+  s.destroy();
+});
+
+test('R10: a Send whose save fails sends nothing and can be tried again', async () => {
+  const { h, s } = await fresh();
+  const a = s.addNote({ page: null }, { text: 'Kept for later.' });
+  await s.flush();
+  h.failWrites = 'E_IO: disk full';
+  await assert.rejects(s.send(), /E_IO/);
+  assert.deepEqual(h.copied, [], 'no message to paste');
+  assert.equal(s.state.byId.get(a.id)!.note.sentRev, 0);
+  assert.equal(s.state.byId.get(a.id)!.status, 'draft');
+  assert.equal(s.state.send, null);
+  assert.equal(s.state.agent.caughtUp, true, 'nothing is waiting for the agent');
+  assert.deepEqual(s.state.toSend, { notes: 1, replies: 0, transcribing: 0, empty: 0 });
+  h.failWrites = null;
+  const out = await s.send();
+  assert.equal(out.notes, 1);
+  assert.deepEqual(saved(h).send, { seq: 1, next: 'answer' });
+  assert.equal(saved(h).notes[0]!.sentRev, 1);
+  s.destroy();
+});
+
+test('R10: Make next version whose save fails is not waiting for a version', async () => {
+  const { h, s } = await fresh(fixtureFiles());
+  const before = s.state.send;
+  h.failWrites = 'E_IO: disk full';
+  await assert.rejects(s.makeNextVersion(), /E_IO/);
+  assert.deepEqual(s.state.send, before);
+  assert.deepEqual(h.copied, []);
+  s.destroy();
+});
+
+test('R11: the next version waits while a note or a spoken reply is still being transcribed', async () => {
+  const { h, s } = await fresh(fixtureFiles());
+  const q = s.state.notes.find(v => v.number === 2)!;
+  const { audioId } = s.addReply(q.id, { record: true });
+  s.recorded({ audioId: audioId!, durationMs: 1500, peakDbfs: -12, silent: false });
+  assert.deepEqual(s.transcribing(), { notes: 0, replies: 1 });
+  await assert.rejects(s.startNextRound({ ...doc, sha256: 'b'.repeat(64) }), /E_TRANSCRIBING/);
+  assert.equal(h.startRoundArgs, null, 'nothing was started');
+  h.emit('transcript', { audioId: audioId!, text: 'Yes, 58.', engine: 'E', locale: 'en-US' });
+  assert.deepEqual(s.transcribing(), { notes: 0, replies: 0 });
+  s.destroy();
+});
+
+test('R12: removing a reply never marks a note edited before a reload as sent', async () => {
+  const { h, s } = await fresh();
+  const a = s.addNote({ page: null }, { text: 'Version one.' });
+  await s.send();
+  s.setText(a.id, 'Version two, not sent yet.');
+  await s.flush();
+  s.destroy();
+  // Reload: the store no longer remembers which notes this window changed.
+  const s2 = await openStore({ host: h, session: session({ pdfSha256: doc.sha256 }), doc, agentRetryMs: 5 });
+  await tick(0);
+  assert.equal(s2.state.byId.get(a.id)!.status, 'draft');
+  const { audioId } = s2.addReply(a.id, { record: true });
+  s2.recordingCancelled(audioId!);
+  const v = s2.state.byId.get(a.id)!;
+  assert.equal(v.note.rev, 2);
+  assert.equal(v.status, 'draft', 'the edit still has to be sent');
+  // Within one window, a reply added and taken back leaves a sent note as it was.
+  const b = s2.addNote({ page: null }, { text: 'Sent as is.' });
+  await s2.send();
+  const r = s2.addReply(b.id, { record: true });
+  s2.recordingCancelled(r.audioId!);
+  assert.equal(s2.state.byId.get(b.id)!.status, 'waiting');
+  s2.destroy();
+});
+
 test('a failed save says which note, keeps everything in memory, and Try again saves it', async () => {
   const { h, s } = await fresh();
   await s.flush();

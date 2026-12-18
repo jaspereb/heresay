@@ -5,7 +5,7 @@ import type { ChangeView, NoteView, StoreState, ThreadItem } from '../core/store
 import type { CheckItem, Verdict } from '../protocol/types.ts';
 import { formatDuration, h, untrusted, plural } from './dom.ts';
 import { icon, pauseIcon, playIcon } from './icons.ts';
-import { checkSummary, COPY, makeVersionLabel, makeVersionSecond, pageHeader, reviewCounts, sendLabel } from './copy.ts';
+import { checkSummary, COPY, makeVersionLabel, makeVersionSecond, pageHeader, reviewCounts, sendLabel, waitingForVersionButton } from './copy.ts';
 import { changeLabel, diffPieces, hasReplies, noteLabel, pinBadge, pinLook, reviewPosition, statusWord, type ReviewItem } from './model.ts';
 import type { Active } from './recorder.ts';
 import { openMenu, type MenuItem } from './overlay.ts';
@@ -27,8 +27,10 @@ export interface SidebarCtx {
 export interface SidebarActions {
   select(noteId: string | null): void;
   selectChange(changeId: string, noteId: string): void;
+  /** The user changed a note's words and left the field. */
   commitText(noteId: string, text: string): void;
-  editCancelled(noteId: string): void;
+  /** The field was left (↩, esc or blur) empty and unchanged: a note just placed for typing goes away. */
+  leftEmpty(noteId: string): void;
   decide(changeId: string, verdict: Verdict | null): void;
   decideAll(verdict: Verdict): void;
   step(dir: 1 | -1): void;
@@ -62,15 +64,21 @@ export class Sidebar {
   private headKey = '';
   private footKey = '';
   private lastState: StoreState | null = null;
+  /** Half-typed replies by note, kept while a row is closed or the note is gone for a moment (R4). */
+  private drafts = new Map<string, string>();
 
   constructor(act: SidebarActions) {
     this.act = act;
     this.head = h('div.sb-head');
     this.list = h('div.sb-list', { role: 'list', 'aria-label': 'Notes', 'data-testid': 'notes-list' });
     this.foot = h('div.sb-foot');
+    // Outside the scrolling list, so it is always there (D17).
     this.wholeBtn = h('button.whole-btn', { type: 'button', onclick: () => act.wholeNote(), title: '⇧⌘N' }, COPY.wholeDocNote);
-    this.el = h('aside.sidebar', { 'aria-label': 'Notes' }, this.head, this.list, this.foot);
+    this.el = h('aside.sidebar', { 'aria-label': 'Notes' }, this.head, h('div.sb-whole', null, this.wholeBtn), this.list, this.foot);
   }
+
+  /** The footer's height, for docking the recording pill just above its buttons. */
+  footHeight(): number { return this.foot.offsetHeight; }
 
   render(state: StoreState, ctx: SidebarCtx): void {
     this.lastState = state;
@@ -111,16 +119,23 @@ export class Sidebar {
     more.addEventListener('click', () => openMenu(more, this.act.headerMenu(), 'Notes'));
     const title = h('div.sb-title');
     if (!replies) {
-      title.append(h('h2', null, 'Notes'), h('span.count', { 'aria-label': plural(state.counts.total, 'note') }, String(state.counts.total)), h('span.grow'), more);
+      // No chip at 0: the list says "No notes yet" (D11).
+      title.append(h('h2', null, 'Notes'));
+      if (state.counts.total) title.append(h('span.count', { 'aria-label': plural(state.counts.total, 'note') }, String(state.counts.total)));
+      title.append(h('span.grow'), more);
       this.head.replaceChildren(title);
       return;
     }
     title.append(h('h2', { 'data-testid': 'review-counts' }, reviewCounts(state.counts.needsYou, state.counts.done)), h('span.grow'), more);
     const bar = h('div.review-bar');
-    if (pos.total > 0) {
+    if (pos.total > 0 && pos.index === 0) {
+      // Nothing selected yet: one button that does what J does (D7).
+      bar.append(h('button.btn.small.start-btn', { type: 'button', 'data-testid': 'review-start', 'aria-keyshortcuts': 'J', title: 'Start (J)', onclick: () => this.act.step(1) },
+        'Start', h('kbd', { 'aria-hidden': 'true' }, 'J')));
+    } else if (pos.total > 0) {
       bar.append(h('div.nav', { role: 'group', 'aria-label': 'Items that need you' },
         h('button.icon-btn', { type: 'button', 'aria-label': 'Previous (K)', title: 'Previous (K)', onclick: () => this.act.step(-1) }, icon('chevronLeft', 'sm')),
-        h('span.pos', { 'aria-live': 'off' }, `${pos.index || '–'} of ${pos.total}`),
+        h('span.pos', { 'aria-live': 'off' }, `${pos.index} of ${pos.total}`),
         h('button.icon-btn', { type: 'button', 'aria-label': 'Next (J)', title: 'Next (J)', onclick: () => this.act.step(1) }, icon('chevronRight', 'sm'))));
     }
     bar.append(h('span.grow'));
@@ -135,7 +150,7 @@ export class Sidebar {
   // ---------------------------------------------------------------- list
 
   private renderList(state: StoreState, ctx: SidebarCtx): void {
-    const want: HTMLElement[] = [this.wholeBtn];
+    const want: HTMLElement[] = [];
     if (state.check.length) want.push(this.checkList(state.check, state.round));
     if (!state.notes.length) {
       this.emptyEl ??= this.buildEmpty(ctx);
@@ -159,7 +174,7 @@ export class Sidebar {
       }
       live.add(v.id);
       let row = this.rows.get(v.id);
-      if (!row) { row = new Row(v.id, this.act); this.rows.set(v.id, row); }
+      if (!row) { row = new Row(v.id, this.act, this.drafts); this.rows.set(v.id, row); }
       row.update(v, state, ctx);
       want.push(row.el);
     }
@@ -209,7 +224,7 @@ export class Sidebar {
     if (!this.lastState) return;
     const old = this.checkEl;
     const fresh = this.checkList(this.lastState.check, this.lastState.round);
-    if (old?.isConnected) old.replaceWith(fresh); else this.list.insertBefore(fresh, this.wholeBtn.nextSibling);
+    if (old?.isConnected) old.replaceWith(fresh); else this.list.prepend(fresh);
     fresh.querySelector<HTMLElement>('.check-head')?.focus();
   }
 
@@ -218,32 +233,49 @@ export class Sidebar {
   private renderFoot(state: StoreState, ctx: SidebarCtx): void {
     const { notes, replies } = state.toSend;
     const canSend = notes + replies > 0 && !state.readOnly;
+    const empty = state.counts.total === 0;
     const showMake = state.accepted > 0 && !state.readOnly;
-    const key = JSON.stringify([notes, replies, canSend, showMake, state.accepted, state.undecided, ctx.waiting, ctx.saveLine, ctx.nextVersion, ctx.demo]);
+    const makingVersion = ctx.waiting?.kind === 'apply';
+    const key = JSON.stringify([notes, replies, canSend, empty, showMake, state.accepted, state.undecided, ctx.waiting, ctx.saveLine, ctx.nextVersion, ctx.demo]);
     if (key === this.footKey) return;
     this.footKey = key;
-    const send = h(`button.big-btn.${canSend || !showMake ? 'primary' : 'secondary'}`, { type: 'button', 'data-testid': 'send', disabled: !canSend, onclick: () => this.act.send() },
-      h('span.l1', null, canSend ? sendLabel(notes, replies, ctx.demo) : COPY.nothingToSend),
-      canSend ? h('span.l2', null, ctx.demo ? 'The demo agent is a script, not AI' : COPY.sendSecondLine) : null,
+    // No notes at all: say what Send is for, and what it needs (D11).
+    const l1 = canSend ? sendLabel(notes, replies, ctx.demo) : empty ? sendLabel(0, 0, ctx.demo) : COPY.nothingToSend;
+    const l2 = canSend ? (ctx.demo ? 'The demo agent is a script, not AI' : COPY.sendSecondLine) : empty ? COPY.addANoteFirst : null;
+    const send = h(`button.big-btn.${canSend || !showMake || makingVersion ? 'primary' : 'secondary'}`, { type: 'button', 'data-testid': 'send', disabled: !canSend, onclick: () => this.act.send() },
+      h('span.l1', null, l1), l2 ? h('span.l2', null, l2) : null,
       canSend ? h('kbd', { 'aria-hidden': 'true' }, '⌘↩') : null);
     send.setAttribute('aria-keyshortcuts', 'Meta+Enter');
     const parts: HTMLElement[] = [send];
-    if (ctx.waiting) {
+    const waitingLine = (): HTMLElement | null => {
+      if (!ctx.waiting) return null;
       const w = h(`div.waiting-line${ctx.waiting.nudge ? '.nudge' : ''}`, { role: 'status', 'data-testid': 'waiting' },
         ctx.waiting.nudge ? icon('alert', 'xs') : h('span.spin', { 'aria-hidden': 'true' }), h('span', null, ctx.waiting.text));
-      if (ctx.waiting.nudge || ctx.waiting.kind === 'apply') {
+      // The demo copies nothing, so it offers no Copy again (D6).
+      if (!ctx.demo && (ctx.waiting.nudge || ctx.waiting.kind === 'apply')) {
         const kind = ctx.waiting.kind;
         w.append(h('button.link-btn', { type: 'button', onclick: () => this.act.copyAgain(kind) }, COPY.copyAgain));
       }
-      parts.push(w);
-    }
-    if (showMake) {
-      const make = h(`button.big-btn.${canSend ? 'secondary' : 'primary'}`, { type: 'button', 'data-testid': 'make-version', onclick: () => this.act.makeVersion() },
-        h('span.l1', null, makeVersionLabel(ctx.nextVersion)),
-        h('span.l2', null, makeVersionSecond(state.accepted, ctx.demo)),
-        h('kbd', { 'aria-hidden': 'true' }, '⇧⌘↩'));
-      make.setAttribute('aria-keyshortcuts', 'Shift+Meta+Enter');
-      parts.push(make);
+      return w;
+    };
+    if (makingVersion && showMake) {
+      // While the agent makes it, the big button says so and can't be pressed again (D6).
+      parts.push(h('button.big-btn.secondary', { type: 'button', 'data-testid': 'make-version', disabled: true },
+        h('span.l1', null, waitingForVersionButton(ctx.nextVersion)),
+        h('span.l2', null, makeVersionSecond(state.accepted, true))));
+      const w = waitingLine();
+      if (w) parts.push(w);
+    } else {
+      const w = waitingLine();
+      if (w) parts.push(w);
+      if (showMake) {
+        const make = h(`button.big-btn.${canSend ? 'secondary' : 'primary'}`, { type: 'button', 'data-testid': 'make-version', onclick: () => this.act.makeVersion() },
+          h('span.l1', null, makeVersionLabel(ctx.nextVersion)),
+          h('span.l2', null, makeVersionSecond(state.accepted, ctx.demo)),
+          h('kbd', { 'aria-hidden': 'true' }, '⇧⌘↩'));
+        make.setAttribute('aria-keyshortcuts', 'Shift+Meta+Enter');
+        parts.push(make);
+      }
     }
     parts.push(h('div.save-line', { 'data-testid': 'save-line' }, ctx.saveLine.map((l, i) => h('div', null, i === 0 ? h('b', null, l) : l))));
     this.foot.replaceChildren(...parts);
@@ -269,11 +301,14 @@ class Row {
   private composer: HTMLElement | null = null;
   private replyBox: HTMLTextAreaElement | null = null;
   private keys = { tools: '', warns: '', thread: '' };
+  /** The words the field last showed from the store: anything else in the field is the user's edit. */
   private committedText = '';
+  private drafts: Map<string, string>;
 
-  constructor(id: string, act: SidebarActions) {
+  constructor(id: string, act: SidebarActions, drafts: Map<string, string>) {
     this.id = id;
     this.act = act;
+    this.drafts = drafts;
     this.num = h('span.num', { 'aria-hidden': 'true' });
     this.text = h('span.row-text');
     this.meta = h('span.row-meta');
@@ -305,7 +340,8 @@ class Row {
     this.text.className = `row-text${t ? '' : ' placeholder'}`;
     this.text.textContent = t || (isRec ? COPY.recording : v.note.transcript.state === 'pending' && v.note.audio ? COPY.transcribing : v.note.audio?.silent ? COPY.didntHear : COPY.notePlaceholder);
     // status word and ▶ length
-    const word = statusWord(v, Date.now(), isRec ? ctx.recording!.startedAt : null);
+    const word = isRec && ctx.recording!.startedAt === null ? { text: COPY.waitingForMic, tone: 'grey' as const }
+      : statusWord(v, Date.now(), isRec ? ctx.recording!.startedAt : null);
     const metaParts: (HTMLElement | string)[] = [h(`span.st.${word.tone}`, { 'data-testid': 'status' }, h('i'), word.text)];
     if (v.note.anchorStale) metaParts.push(h('span.st.amber', null, COPY.checkPosition));
     metaParts.push(h('span.grow'));
@@ -317,6 +353,7 @@ class Row {
   private closeBody(): void {
     if (!this.body) return;
     if (this.textarea && document.activeElement === this.textarea) this.commit();
+    if (this.replyBox) this.keepDraft();
     this.body.remove();
     this.body = this.textarea = this.tools = this.moreBtn = this.warns = this.thread = this.composer = this.replyBox = null;
     this.keys = { tools: '', warns: '', thread: '' };
@@ -328,7 +365,7 @@ class Row {
       this.textarea.addEventListener('input', () => autosize(this.textarea!));
       this.textarea.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.isComposing) { e.preventDefault(); this.commit(); this.textarea!.blur(); }
-        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.textarea!.value = this.committedText; this.textarea!.blur(); this.act.editCancelled(this.id); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.textarea!.value = this.committedText; this.textarea!.blur(); }
       });
       this.textarea.addEventListener('blur', () => this.commit());
       this.tools = h('div.note-tools');
@@ -338,8 +375,17 @@ class Row {
       this.el.append(this.body);
     }
     const text = v.note.transcript.text;
-    if (document.activeElement !== this.textarea && this.textarea!.value !== text) this.textarea!.value = text;
-    if (document.activeElement !== this.textarea) this.committedText = text;
+    const focused = document.activeElement === this.textarea;
+    // Words that arrive while the field has focus but hasn't been changed go in too (R1); a field the user is
+    // changing keeps their words.
+    if (!focused || this.textarea!.value === this.committedText) {
+      if (this.textarea!.value !== text) {
+        const atEnd = focused && this.textarea!.selectionStart === this.textarea!.value.length;
+        this.textarea!.value = text;
+        if (atEnd) this.textarea!.setSelectionRange(text.length, text.length);
+      }
+      this.committedText = text;
+    }
     this.textarea!.setAttribute('aria-label', `Note ${v.number} text`);
     const recNow = ctx.recording?.noteId === v.id;
     this.textarea!.placeholder = recNow ? 'Words appear when you stop.' : v.note.transcript.state === 'pending' && v.note.audio ? COPY.transcribing : COPY.notePlaceholder;
@@ -396,26 +442,38 @@ class Row {
     const wantComposer = v.thread.some((t) => t.from === 'agent') || v.note.earlier.length > 0;
     if (wantComposer && !this.composer) {
       this.replyBox = h('textarea', { rows: '1', placeholder: COPY.replyPlaceholder, 'aria-label': `Reply to note ${v.number}`, 'data-testid': 'reply' });
-      const sendBtn = h('button.send-reply', { type: 'button', 'aria-label': 'Add reply', disabled: true }, icon('send', 'sm'));
+      const draft = this.drafts.get(this.id) ?? '';
+      this.replyBox.value = draft;
+      const sendBtn = h('button.send-reply', { type: 'button', 'aria-label': 'Add reply', disabled: !draft.trim() }, icon('send', 'sm'));
       const submit = () => {
         const val = this.replyBox!.value.trim();
         if (!val) return;
         this.act.reply(this.id, val);
         this.replyBox!.value = '';
+        this.drafts.delete(this.id);
         sendBtn.disabled = true;
         autosize(this.replyBox!);
       };
-      this.replyBox.addEventListener('input', () => { sendBtn.disabled = !this.replyBox!.value.trim(); autosize(this.replyBox!); });
+      this.replyBox.addEventListener('input', () => { sendBtn.disabled = !this.replyBox!.value.trim(); autosize(this.replyBox!); this.keepDraft(); });
       this.replyBox.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.isComposing) { e.preventDefault(); submit(); }
         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.replyBox!.blur(); }
       });
       sendBtn.addEventListener('click', submit);
       this.composer = h('div.composer', null,
-        ctx.canRecord ? h('button.icon-btn', { type: 'button', 'aria-label': `${COPY.replyByVoice} (V)`, title: 'V', onclick: () => this.act.replyVoice(this.id) }, icon('mic')) : null,
+        ctx.canRecord ? h('button.icon-btn.reply-mic', { type: 'button', 'aria-label': `${COPY.replyByVoice} (V)`, title: 'V', onclick: () => this.act.replyVoice(this.id) }, icon('mic')) : null,
         this.replyBox, sendBtn);
       this.body!.append(this.composer);
-    } else if (!wantComposer && this.composer) { this.composer.remove(); this.composer = this.replyBox = null; }
+      if (draft) requestAnimationFrame(() => { if (this.replyBox) autosize(this.replyBox); });
+    } else if (!wantComposer && this.composer) { this.keepDraft(); this.composer.remove(); this.composer = this.replyBox = null; }
+    // The mic comes and goes with the microphone (D12).
+    const mic = this.composer?.querySelector<HTMLElement>('.reply-mic');
+    if (mic) mic.hidden = !ctx.canRecord;
+  }
+
+  private keepDraft(): void {
+    const val = this.replyBox?.value ?? '';
+    if (val.trim()) this.drafts.set(this.id, val); else this.drafts.delete(this.id);
   }
 
   private buildThread(v: NoteView, state: StoreState, ctx: SidebarCtx): HTMLElement[] {
@@ -423,13 +481,13 @@ class Row {
     const agent = ctx.agentName ?? 'Your agent';
     let lastRound = -1;
     for (const e of v.note.earlier) {
-      if (e.round !== lastRound) { out.push(h('div.earlier-head', null, `Round ${e.round}`)); lastRound = e.round; }
+      if (e.round !== lastRound) { out.push(h('div.earlier-head', null, `Version ${e.round}`)); lastRound = e.round; }
       out.push(h('div.msg.earlier', null,
         h('div.who', null, e.from === 'you' ? h('span.av', null, '') : h('span.av.agent', null, ''), h('b', null, e.from === 'you' ? COPY.you : agent),
           e.kind ? h(`span.kind.${e.kind}`, null, kindWord(e.kind)) : null),
         h('div.body', null, untrusted(e.text))));
     }
-    if (v.note.earlier.length && v.thread.length) out.push(h('div.earlier-head', null, `Round ${state.round}`));
+    if (v.note.earlier.length && v.thread.length) out.push(h('div.earlier-head', null, `Version ${state.round}`));
     for (const t of v.thread) {
       if (t.kind === 'reply') {
         const unsent = t.rev > v.note.sentRev;
@@ -488,7 +546,7 @@ class Row {
     if (val.trim() !== this.committedText.trim()) {
       this.committedText = val;
       this.act.commitText(this.id, val.trim());
-    } else if (!val.trim()) this.act.commitText(this.id, '');
+    } else if (!val.trim()) this.act.leftEmpty(this.id);
   }
 
   focusText(): void {

@@ -1,0 +1,84 @@
+name: pages
+
+# Builds dist/site (the landing page, the demo, /install/ and /licenses/) and deploys it to GitHub Pages.
+# It runs again when a release is published, so the download button shows the new version and size.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - web/**
+      - samples/**
+      - scripts/build-web.mjs
+      - LICENSE
+      - NOTICE
+      - THIRD_PARTY_NOTICES.md
+      - package.json
+      - package-lock.json
+      - .github/workflows/pages.yml
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Lockfile resolves only from registry.npmjs.org
+        run: node scripts/check-lockfile.mjs
+
+      - name: Install (no install scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Read the latest release (version and disk image size)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view --repo "$GITHUB_REPOSITORY" --json tagName,assets > "$RUNNER_TEMP/release.json"; then
+            echo "No release yet: the site says 'The latest version'."
+            echo '{}' > "$RUNNER_TEMP/release.json"
+          fi
+
+      - name: Build the site
+        env:
+          HERESAY_RELEASE_JSON: ${{ runner.temp }}/release.json
+        run: node scripts/build-web.mjs --site
+
+      - name: Licences
+        run: node scripts/check-licenses.mjs
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

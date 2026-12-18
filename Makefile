@@ -18,8 +18,8 @@ app: web          ## dist/Heresay.app: universal, hardened runtime, ad-hoc signe
 dmg:              ## not built yet (release work)
 	@echo "make dmg: not built yet" >&2; exit 1
 
-sample:           ## not built yet (the sample PDFs and demo data)
-	@echo "make sample: not built yet" >&2; exit 1
+sample:           ## print the sample PDFs from samples/riverbend/*.html and rebuild the demo's data (needs Playwright's Chromium)
+	node scripts/make-sample.mjs --print
 
 serve: site       ## serve dist/site at http://127.0.0.1:$${PORT:-4173}/
 	node scripts/serve.mjs

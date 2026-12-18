@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Riverbend grant application</title>
+<!-- Heresay's sample document: an invented grant application with three planted mistakes.
+     It is the source of v1.pdf. Rebuild the PDFs with: node scripts/make-sample.mjs --print
+     Font: Lato (SIL Open Font License 1.1), in ../fonts. Only the weights in ../fonts are used,
+     so no font is ever synthesised. -->
+<style>
+  @font-face { font-family: "Lato"; font-weight: 300; font-style: normal; src: url("../fonts/Lato-Light.ttf"); }
+  @font-face { font-family: "Lato"; font-weight: 300; font-style: italic; src: url("../fonts/Lato-LightItalic.ttf"); }
+  @font-face { font-family: "Lato"; font-weight: 400; font-style: normal; src: url("../fonts/Lato-Regular.ttf"); }
+  @font-face { font-family: "Lato"; font-weight: 400; font-style: italic; src: url("../fonts/Lato-RegularItalic.ttf"); }
+
+  @page {
+    size: A4;
+    margin: 18mm 22mm 20mm;
+    @bottom-left { content: "Riverbend Community Garden Association · Application RB-2027-014 · Page " counter(page) " of " counter(pages); font: 300 8pt "Lato", sans-serif; color: #6b6b6b; }
+  }
+  * { font-weight: inherit; }
+  html { font: 400 10.5pt/1.6 "Lato", sans-serif; color: #222; font-variant-ligatures: none; }
+  body { margin: 0; }
+  .fund { display: flex; justify-content: space-between; font-size: 8.5pt; color: #5b5b5b; border-bottom: 0.75pt solid #c9d3cb; padding-bottom: 5pt; margin: 0 0 22pt; }
+  h1 { font-weight: 300; font-size: 25pt; line-height: 1.15; color: #23502f; margin: 0 0 4pt; }
+  .lede { font-size: 12pt; color: #444; margin: 0 0 16pt; }
+  .facts { display: flex; gap: 0; margin: 0 0 18pt; border-top: 0.75pt solid #c9d3cb; border-bottom: 0.75pt solid #c9d3cb; }
+  .facts div { flex: 1; padding: 7pt 0 8pt; }
+  .facts div + div { padding-left: 12pt; border-left: 0.75pt solid #c9d3cb; }
+  .facts span { display: block; font-size: 8pt; color: #5b5b5b; }
+  .facts b { display: block; font-size: 12.5pt; font-weight: 300; color: #23502f; }
+  h2 { font-size: 12.5pt; color: #23502f; margin: 16pt 0 3pt; }
+  p { margin: 0 0 7pt; }
+  .glance { display: flex; gap: 10pt; margin: 12pt 0 4pt; }
+  .glance div { flex: 1; background: #f1f5f1; border-radius: 6pt; padding: 9pt 11pt 10pt; }
+  .glance b { display: block; font-weight: 300; font-size: 19pt; line-height: 1.1; color: #23502f; }
+  .glance span { font-size: 8.5pt; color: #444; }
+  table { border-collapse: collapse; width: 100%; margin: 6pt 0 8pt; }
+  th, td { text-align: left; padding: 5pt 8pt 5pt 0; border-bottom: 0.75pt solid #d5d5d5; vertical-align: top; }
+  th { font-size: 8.5pt; color: #5b5b5b; border-bottom: 1pt solid #23502f; }
+  .num { text-align: right; padding-right: 0; }
+  tr.total td { border-bottom: none; border-top: 1pt solid #23502f; color: #23502f; }
+  .page2 { break-before: page; }
+  .note { font-style: italic; color: #444; }
+  .sign { display: flex; gap: 28pt; margin-top: 26pt; }
+  .sign div { flex: 1; border-top: 0.75pt solid #9a9a9a; padding-top: 4pt; font-size: 8.5pt; color: #5b5b5b; }
+</style>
+</head>
+<body>
+<p class="fund"><span>Millbrook Neighbourhood Fund</span><span>Community grants · 2027 round</span></p>
+
+<h1>Riverbend Community Garden Expansion</h1>
+<p class="lede">A grant application from the Riverbend Community Garden Association</p>
+
+<div class="facts">
+  <div><span>Application</span><b>RB-2027-014</b></div>
+  <div><span>Amount requested</span><b>$14,730</b></div>
+  <div><span>Status</span><b>Draft 2</b></div>
+</div>
+
+<h2>1. About us</h2>
+<p>The Riverbend Community Garden Association is a volunteer group that has run the garden beside the river since 2014. We grow vegetables for 40 households and the primary school next door, and we host a free workshop on the first Saturday of every month.</p>
+
+<h2>2. The project</h2>
+<p>We will turn the empty east lot into 24 raised beds, a tool shed and a rainwater tank. The east lot is 600 square metres and has been unused since 2019. Construction starts on 12 March 2027 and finishes by 30 June 2027. The new beds will be planted in July.</p>
+
+<div class="glance">
+  <div><b>24</b><span>raised beds, built by volunteers</span></div>
+  <div><b>600 m²</b><span>of unused land brought back</span></div>
+  <div><b>30</b><span>more households with a plot</span></div>
+</div>
+
+<h2>3. Who will benefit</h2>
+<p>Our 85 volunteers gave 3,400 hours last year. With the east lot, we can offer 30 more households a plot, and the school’s classes can garden outdoors all year. Households with a garden plot eat 40 percent more fresh vegetables.<!-- Source: Millbrook County Health Survey, 2024 --></p>
+
+<h2>4. What we ask for</h2>
+<p>We ask the fund for $14,730 to cover materials and equipment. Volunteers will do all of the building work, so there are no labour costs. The budget and the timeline are on page 2.</p>
+
+<section class="page2">
+<h2>5. Budget</h2>
+<table>
+  <thead><tr><th>Item</th><th class="num">Amount ($)</th></tr></thead>
+  <tbody>
+    <tr><td>Raised beds (24, cedar)</td><td class="num">7,200.00</td></tr>
+    <tr><td>Tool shed</td><td class="num">3,150.00</td></tr>
+    <tr><td>Rainwater tank (5,000 L)</td><td class="num">2,480.00</td></tr>
+    <tr><td>Soil and compost</td><td class="num">1,900.00</td></tr>
+    <tr class="total"><td>Total</td><td class="num">14,730.00</td></tr>
+  </tbody>
+</table>
+
+<h2>6. Timeline</h2>
+<table>
+  <thead><tr><th>Stage</th><th>Dates</th><th>Work</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>14 March to 30 April 2027</td><td>Clear the lot and build the beds</td></tr>
+    <tr><td>2</td><td>May 2027</td><td>Build the shed and fit the tank</td></tr>
+    <tr><td>3</td><td>June 2027</td><td>Fill the beds with soil and compost</td></tr>
+  </tbody>
+</table>
+
+<h2>7. Volunteers</h2>
+<p>58 active volunteers keep the garden running. Each bed has a volunteer who looks after it, and the tool shed is open whenever a volunteer is on site.</p>
+
+<h2>8. Contact</h2>
+<p class="note">Questions about this application go to the garden coordinator, at the garden on Saturday mornings.</p>
+
+<div class="sign">
+  <div>Signed for the association: garden coordinator</div>
+  <div>Signed for the association: treasurer</div>
+</div>
+</section>
+</body>
+</html>

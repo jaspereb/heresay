@@ -1,19 +1,103 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Install Heresay</title>
+<meta name="referrer" content="no-referrer">
+<title>Install Heresay: opening it the first time</title>
+<meta name="description" content="How to open Heresay the first time on macOS, connect your AI agent, update and uninstall.">
 <link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../site.css">
 </head>
 <body>
-<main>
-  <h1>Install Heresay</h1>
-  <p>There is no release yet. When there is, this page will explain how to download and open it.</p>
-  <p><a href="../">Back</a></p>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="in">
+    <a class="brand" href="../" aria-label="Heresay home"><img src="../assets/icon.svg" alt="" width="30" height="30"><span class="wordmark">heresay</span></a>
+    <nav aria-label="Site">
+      <a href="../demo/">Demo</a>
+      <a href="./" aria-current="page">Install</a>
+      <a class="hide-narrow" href="https://github.com/jaspereb/heresay">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="page">
+  <h1>Opening Heresay the first time</h1>
+  <p class="lede">macOS blocks Heresay once, because it isn’t signed with a paid Apple certificate yet. Here’s how to open it. It takes about a minute.</p>
+  <p><a class="btn btn-primary" href="https://github.com/jaspereb/heresay/releases/latest/download/Heresay.dmg">Download for Mac</a></p>
+  <p class="fine"><!--release-->The latest version<!--/release--> · macOS 15 or later · Apple silicon and Intel</p>
+  <nav class="toc" aria-label="On this page">
+    <a href="#open">Open it</a><a href="#connect">Connect your agent</a><a href="#update">Updating</a><a href="#uninstall">Uninstalling</a><a href="#verify">Verify your download</a>
+  </nav>
+
+  <h2 id="open">Open it</h2>
+  <ol class="how">
+    <li>
+      <p>Open <b>Heresay.dmg</b> and drag <b>Heresay</b> into <b>Applications</b>. Then eject the disk image.</p>
+      <!-- SCREENSHOT PLACEHOLDER (W4/W5): replace with a macOS 26 screenshot of the open disk image window, saved as
+           ../assets/install/step-1.png (about 1440 × 720), and keep the alt text accurate. -->
+      <figure data-screenshot="step-1"><img src="../assets/install/step-1.svg" width="720" height="360" alt="The Heresay disk image window: drag the Heresay icon onto the Applications folder."></figure>
+    </li>
+    <li>
+      <p>Open Heresay from Applications. At <b>“Heresay” Not Opened</b>, click <b>Done</b>, not Move to Trash.</p>
+      <!-- SCREENSHOT PLACEHOLDER (W4/W5): the "Heresay" Not Opened message on macOS 26, as ../assets/install/step-2.png. -->
+      <figure data-screenshot="step-2"><img src="../assets/install/step-2.svg" width="720" height="360" alt="The message “Heresay” Not Opened, with two buttons: Done and Move to Trash. Done is highlighted."></figure>
+    </li>
+    <li>
+      <p>Open <b>System Settings › Privacy &amp; Security</b>, scroll down to <b>Security</b>, and next to “Heresay was blocked…” click <b>Open Anyway</b>. The button shows for about an hour.</p>
+      <!-- SCREENSHOT PLACEHOLDER (W4/W5): System Settings › Privacy & Security, scrolled to Security, as ../assets/install/step-3.png. -->
+      <figure data-screenshot="step-3"><img src="../assets/install/step-3.svg" width="720" height="360" alt="System Settings, Privacy and Security. Under Security: “Heresay” was blocked to protect your Mac, and an Open Anyway button."></figure>
+    </li>
+    <li>
+      <p>Click <b>Open Anyway</b> again, then use your password or Touch ID.</p>
+      <!-- SCREENSHOT PLACEHOLDER (W4/W5): the Open "Heresay"? message and the password prompt, as ../assets/install/step-4.png. -->
+      <figure data-screenshot="step-4"><img src="../assets/install/step-4.svg" width="720" height="360" alt="A message asking whether to open Heresay, with Open Anyway highlighted, then a prompt for Touch ID or your password."></figure>
+    </li>
+    <li>
+      <p>Heresay opens with a sample document to try, and opens normally from then on. After each update, repeat steps 2 to 4; macOS also asks for the microphone again.</p>
+      <!-- SCREENSHOT PLACEHOLDER (W4/W5): Heresay's first window with the sample, as ../assets/install/step-5.png. -->
+      <figure data-screenshot="step-5"><img src="../assets/install/step-5.svg" width="720" height="360" alt="Heresay open with the sample grant application and a hint: click where something should change and say it."></figure>
+    </li>
+  </ol>
+  <p class="note"><b>Why?</b> Heresay is free and isn’t signed with a paid Apple certificate yet. Its code is public on <a href="https://github.com/jaspereb/heresay">GitHub</a>. Right-click › Open no longer works on macOS 15 and later. Work-managed Macs may not allow this; ask whoever looks after yours.</p>
+
+  <h2 id="connect">Connect your agent</h2>
+  <p>In Heresay, click <b>Connect an agent</b> in the toolbar. Pick the agent you use:</p>
+  <ul>
+    <li><p><b>Claude Desktop:</b> click <b>Add to Claude Desktop</b>, then <b>Install</b> in Claude. When Claude asks to use Heresay, choose <b>Always allow</b>.</p></li>
+    <li><p><b>Claude Code:</b> run this once in Terminal, then restart Claude Code (type <code>/exit</code>, then run <code>claude --continue</code> to keep your chat):</p>
+      <pre><code>claude mcp add --transport stdio --scope user heresay -- "/Applications/Heresay.app/Contents/MacOS/heresay-mcp"</code></pre></li>
+    <li><p><b>Codex and other MCP agents:</b> add Heresay as a local (stdio) server. Command: <code>/Applications/Heresay.app/Contents/MacOS/heresay-mcp</code>, with no arguments. Heresay shows the exact settings to copy.</p></li>
+    <li><p><b>Any agent that reads files:</b> no setup. <b>Send to agent</b> copies a message that points your agent at the instructions in the notes folder next to your PDF.</p></li>
+  </ul>
+  <p>Heresay itself never uploads anything. Your agent sees what you send it. Keep your agent’s permission prompts on, especially with other people’s PDFs.</p>
+
+  <h2 id="update">Updating</h2>
+  <p>Download the new version, open it and drag Heresay into Applications, replacing the old one. Then repeat steps 2 to 4 above; macOS also asks for the microphone again. Your notes stay where they are.</p>
+
+  <h2 id="uninstall">Uninstalling</h2>
+  <p>Drag Heresay from Applications to the Trash. Your notes folders stay next to your PDFs, so delete any you no longer need. Backups are in <code>~/Library/Application Support/Heresay</code>.</p>
+
+  <h2 id="verify">Verify your download</h2>
+  <p>Each <a href="https://github.com/jaspereb/heresay/releases/latest">release</a> has <code>SHA256SUMS.txt</code>, the checksums of its files, and GitHub attests that they were built from this repository. With the files in one folder, in Terminal:</p>
+  <pre><code>shasum -a 256 -c --ignore-missing SHA256SUMS.txt
+gh attestation verify Heresay.dmg -R jaspereb/heresay</code></pre>
+  <p>Or build it yourself: <code>git clone https://github.com/jaspereb/heresay.git</code>, then <code>make setup app</code> in the folder (needs Xcode 26 and Node 24). An app you build yourself opens without these steps.</p>
 </main>
+
+<footer class="foot">
+  <div class="in">
+    <nav aria-label="Footer">
+      <a href="https://github.com/jaspereb/heresay">GitHub</a>
+      <a href="../licenses/#heresay">Licence (Apache-2.0)</a>
+      <a href="../licenses/">Acknowledgements</a>
+      <a href="../">Home</a>
+    </nav>
+    <p>Not affiliated with Anthropic, OpenAI or Apple. Claude is a trademark of Anthropic, PBC. Mac and macOS are trademarks of Apple Inc.</p>
+  </div>
+</footer>
 </body>
 </html>

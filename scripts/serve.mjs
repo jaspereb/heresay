@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // A small static server for dist/site (the demo and the site), for local use and Playwright.
-// Listens on 127.0.0.1 only. PORT sets the port (default 4173). No directory listings, no paths outside the root.
+// Listens on 127.0.0.1 only. PORT sets the port (default 4173); SERVE_DIR another folder to serve (relative to the
+// repo, or absolute). No directory listings, no paths outside the root.
 import { createServer } from 'node:http';
 import { createReadStream, statSync } from 'node:fs';
-import { dirname, extname, join, normalize, sep } from 'node:path';
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', process.env.SERVE_DIR ?? 'dist/site');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', process.env.SERVE_DIR ?? 'dist/site');
 const port = Number(process.env.PORT ?? 4173);
 
 const TYPES = {
@@ -40,9 +41,20 @@ const server = createServer((req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-  const hit = resolvePath(url.pathname);
-  if (!hit) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('not found'); return; }
-  if (hit.redirect) { res.writeHead(301, { Location: hit.redirect }).end(); return; }
+  // GitHub Pages serves the site under /heresay/; so does this server, as well as at /.
+  const path = url.pathname === '/heresay' ? '/heresay/' : url.pathname;
+  const hit = resolvePath(path.startsWith('/heresay/') ? path.slice('/heresay'.length) : path);
+  if (!hit) {
+    const notFound = join(root, '404.html');
+    let page = null;
+    try { page = statSync(notFound).isFile() ? notFound : null; } catch { page = null; }
+    if (!page) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('not found'); return; }
+    res.writeHead(404, { 'Content-Type': TYPES['.html'], 'Content-Length': statSync(page).size });
+    if (req.method === 'HEAD') { res.end(); return; }
+    createReadStream(page).pipe(res);
+    return;
+  }
+  if (hit.redirect) { res.writeHead(301, { Location: path.startsWith('/heresay/') ? `/heresay${hit.redirect}` : hit.redirect }).end(); return; }
   const type = TYPES[extname(hit.file).toLowerCase()] ?? 'application/octet-stream';
   res.writeHead(200, { 'Content-Type': type, 'Content-Length': statSync(hit.file).size });
   if (req.method === 'HEAD') { res.end(); return; }

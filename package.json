@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit -p .",
     "test": "node --test \"web/test/**/*.test.ts\"",
     "e2e": "playwright test",
-    "serve": "node scripts/serve.mjs"
+    "serve": "node scripts/serve.mjs",
+    "sample": "node scripts/make-sample.mjs --print"
   },
   "dependencies": {
     "pdfjs-dist": "6.5.438"

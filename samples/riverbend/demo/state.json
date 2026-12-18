@@ -1,0 +1,184 @@
+{
+ "about": "Made by scripts/make-sample.mjs from the PDFs in samples/riverbend. Do not edit by hand.",
+ "pdfName": "Riverbend grant application.pdf",
+ "v1": {
+  "file": "v1.pdf",
+  "sha256": "9f320e08ede5d56983fffc4cc83d790a66470a278600ba84b139b65b6f5ac132"
+ },
+ "v2": {
+  "v58": {
+   "file": "v2-v58.pdf",
+   "sha256": "fff4af00320661dc68d1b7b8fa6b62177b122036e3c2ebe86fbd90eb15f87cfc"
+  },
+  "v85": {
+   "file": "v2-v85.pdf",
+   "sha256": "b9ea545d368d9147cec44c6895d202b5dd6ab7bd20976e0e2ec87a21fbe21a69"
+  },
+  "source": {
+   "file": "v2-source.pdf",
+   "sha256": "4939a6fbd4cd43c7a9fd30c0ad2fbabc8223fabaaacf2fdfb26a6b975cfbc486"
+  },
+  "source-v58": {
+   "file": "v2-source-v58.pdf",
+   "sha256": "c890932d43d08439101beb9b2a23c702357049d860bd04c94b6fe855c4f7240f"
+  },
+  "source-v85": {
+   "file": "v2-source-v85.pdf",
+   "sha256": "3164fa9e854065ac2906f00b500d529cc425e4bc0c036aa36d9186e5c718d6aa"
+  },
+  "date": {
+   "file": "v2-date.pdf",
+   "sha256": "85bb54111c00a3126980f00c1c80e681aca479891a3a1d574c0b349c295a433b"
+  },
+  "date-v58": {
+   "file": "v2-date-v58.pdf",
+   "sha256": "566e25a52087676e7b50d10687aa433ea8761a4382d0f5c7a7e65eae2530d912"
+  },
+  "date-v85": {
+   "file": "v2-date-v85.pdf",
+   "sha256": "1d0103a0a7ecad48048df77b816d6a9b1a93c5807eb1b039797711305f27033c"
+  },
+  "date-source": {
+   "file": "v2-date-source.pdf",
+   "sha256": "cb744b8671de5f70e827f81148172a5e58eb1691d1521db846c181f9a3c18e87"
+  },
+  "date-source-v58": {
+   "file": "v2.pdf",
+   "sha256": "395a9e2fd50e532e0649a6000ab64599fb242d32108b0ee69d56b88baf1f5f15"
+  },
+  "date-source-v85": {
+   "file": "v2-date-source-v85.pdf",
+   "sha256": "9f5d31da841740db905c36e9815f31bbc7b3ff917d3426f35e7f82c4465a6893"
+  }
+ },
+ "notes": {
+  "format": 1,
+  "app": "Heresay 0.1.0",
+  "review": {
+   "id": "h-r1verb3n",
+   "pdf": "../Riverbend grant application.pdf"
+  },
+  "round": {
+   "n": 1,
+   "pdfSha256": "9f320e08ede5d56983fffc4cc83d790a66470a278600ba84b139b65b6f5ac132"
+  },
+  "send": null,
+  "nextNumber": 4,
+  "notes": [
+   {
+    "id": "n-sampl3d1",
+    "number": 1,
+    "rev": 1,
+    "sentRev": 0,
+    "deleted": false,
+    "page": 1,
+    "anchor": {
+     "x": 0.6573,
+     "y": 0.4339
+    },
+    "context": {
+     "kind": "sentence",
+     "text": "Construction starts on 12 March 2027 and finishes by\n30 June 2027.",
+     "start": 741,
+     "end": 807,
+     "before": "ow vegetables for 40 households and the primary school next door, and we host\na free workshop on the first Saturday of every month.\n2. The project\nWe will turn the empty east lot into 24 raised beds, a tool shed and a rainwater tank. The east lot is 600\nsquare metres and has been unused since 2019. ",
+     "after": " The new beds will be planted in July.\n24\nraised beds, built by volunteers\n600 m²\nof unused land brought back\n30\nmore households with a plot\n3. Who will benefit\nOur 85 volunteers gave 3,400 hours last year. With the east lot, we can offer 30 more households a plot,\nand the school’s classes can garde"
+    },
+    "transcript": {
+     "text": "Wrong date. We start building on the 14th of March, not the 12th.",
+     "state": "done",
+     "edited": false,
+     "engine": null,
+     "locale": null
+    },
+    "audio": null,
+    "crop": null,
+    "replies": [],
+    "earlier": []
+   },
+   {
+    "id": "n-sampl3v2",
+    "number": 2,
+    "rev": 1,
+    "sentRev": 0,
+    "deleted": false,
+    "page": 1,
+    "anchor": {
+     "x": 0.139,
+     "y": 0.6014
+    },
+    "context": {
+     "kind": "sentence",
+     "text": "Our 85 volunteers gave 3,400 hours last year.",
+     "start": 968,
+     "end": 1013,
+     "before": " tank. The east lot is 600\nsquare metres and has been unused since 2019. Construction starts on 12 March 2027 and finishes by\n30 June 2027. The new beds will be planted in July.\n24\nraised beds, built by volunteers\n600 m²\nof unused land brought back\n30\nmore households with a plot\n3. Who will benefit\n",
+     "after": " With the east lot, we can offer 30 more households a plot,\nand the school’s classes can garden outdoors all year. Households with a garden plot eat 40 percent\nmore fresh vegetables.\n4. What we ask for\nWe ask the fund for $14,730 to cover materials and equipment. Volunteers will do all of the buildi"
+    },
+    "transcript": {
+     "text": "Is the volunteer number right? Page 2 says 58.",
+     "state": "done",
+     "edited": false,
+     "engine": null,
+     "locale": null
+    },
+    "audio": null,
+    "crop": null,
+    "replies": [],
+    "earlier": []
+   },
+   {
+    "id": "n-sampl3s3",
+    "number": 3,
+    "rev": 1,
+    "sentRev": 0,
+    "deleted": false,
+    "page": 1,
+    "anchor": {
+     "x": 0.7873,
+     "y": 0.621
+    },
+    "context": {
+     "kind": "sentence",
+     "text": "Households with a garden plot eat 40 percent\nmore fresh vegetables.",
+     "start": 1128,
+     "end": 1195,
+     "before": " planted in July.\n24\nraised beds, built by volunteers\n600 m²\nof unused land brought back\n30\nmore households with a plot\n3. Who will benefit\nOur 85 volunteers gave 3,400 hours last year. With the east lot, we can offer 30 more households a plot,\nand the school’s classes can garden outdoors all year. ",
+     "after": "\n4. What we ask for\nWe ask the fund for $14,730 to cover materials and equipment. Volunteers will do all of the building\nwork, so there are no labour costs. The budget and the timeline are on page 2."
+    },
+    "transcript": {
+     "text": "Where does the 40 percent come from? It needs a source.",
+     "state": "done",
+     "edited": false,
+     "engine": null,
+     "locale": null
+    },
+    "audio": null,
+    "crop": null,
+    "replies": [],
+    "earlier": []
+   }
+  ],
+  "decisions": {},
+  "check": []
+ },
+ "text": {
+  "format": 1,
+  "pdfSha256": "9f320e08ede5d56983fffc4cc83d790a66470a278600ba84b139b65b6f5ac132",
+  "extractor": "pdfjs-dist 6.5.438",
+  "pages": [
+   {
+    "n": 1,
+    "w": 594.96,
+    "h": 841.92,
+    "text": "Riverbend Community Garden Association · Application RB-2027-014 · Page 1 of 2\nMillbrook Neighbourhood Fund Community grants · 2027 round\nRiverbend Community Garden Expansion\nA grant application from the Riverbend Community Garden Association\nApplication\nRB-2027-014\nAmount requested\n$14,730\nStatus\nDraft 2\n1. About us\nThe Riverbend Community Garden Association is a volunteer group that has run the garden beside the\nriver since 2014. We grow vegetables for 40 households and the primary school next door, and we host\na free workshop on the first Saturday of every month.\n2. The project\nWe will turn the empty east lot into 24 raised beds, a tool shed and a rainwater tank. The east lot is 600\nsquare metres and has been unused since 2019. Construction starts on 12 March 2027 and finishes by\n30 June 2027. The new beds will be planted in July.\n24\nraised beds, built by volunteers\n600 m²\nof unused land brought back\n30\nmore households with a plot\n3. Who will benefit\nOur 85 volunteers gave 3,400 hours last year. With the east lot, we can offer 30 more households a plot,\nand the school’s classes can garden outdoors all year. Households with a garden plot eat 40 percent\nmore fresh vegetables.\n4. What we ask for\nWe ask the fund for $14,730 to cover materials and equipment. Volunteers will do all of the building\nwork, so there are no labour costs. The budget and the timeline are on page 2."
+   },
+   {
+    "n": 2,
+    "w": 594.96,
+    "h": 841.92,
+    "text": "Riverbend Community Garden Association · Application RB-2027-014 · Page 2 of 2\n5. Budget\nItem Amount ($)\nRaised beds (24, cedar) 7,200.00\nTool shed 3,150.00\nRainwater tank (5,000 L) 2,480.00\nSoil and compost 1,900.00\nTotal 14,730.00\n6. Timeline\nStage Dates Work\n1 14 March to 30 April 2027 Clear the lot and build the beds\n2 May 2027 Build the shed and fit the tank\n3 June 2027 Fill the beds with soil and compost\n7. Volunteers\n58 active volunteers keep the garden running. Each bed has a volunteer who looks after it, and the tool\nshed is open whenever a volunteer is on site.\n8. Contact\nQuestions about this application go to the garden coordinator, at the garden on Saturday mornings.\nSigned for the association: garden coordinator Signed for the association: treasurer"
+   }
+  ]
+ }
+}

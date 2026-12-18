@@ -27,6 +27,16 @@ export interface Host {
   addToClaudeDesktop(): Promise<void>;
   moveToApplications(): Promise<void>;
   on<E extends keyof HostEvents>(e: E, cb: (d: HostEvents[E]) => void): () => void;
+  /** Demo only (the Mac host leaves it out): ▶ reads a note's text aloud instead of playing a recording (SPEC §10). */
+  readonly readAloud?: ReadAloud;
+}
+/** Reads text aloud with a voice on this device (speechSynthesis, local voices only: never a network voice). */
+export interface ReadAloud {
+  /** True once a local voice is ready. False: show no ▶. */
+  available(): Promise<boolean>;
+  /** Stops anything playing, then reads `text`; resolves when it ends or is stopped. */
+  speak(text: string): Promise<void>;
+  stop(): void;
 }
 export type SpeechStatus = 'ready' | 'downloading' | 'needs-download' | 'unavailable' | 'denied';
 export interface Hello { version: string; macOS: string | null; locale: string; speech: SpeechStatus;
@@ -37,11 +47,13 @@ export interface Session { pdfName: string; pdfPath: string; folderPath: string;
 export interface Recording { audioId: string; durationMs: number; peakDbfs: number; silent: boolean }
 export interface ConnectInfo { helperPath: string; canConnect: boolean; claudeCode: string; codex: string; mcpJson: string }
 export interface HostEvents {
-  level: { dbfs: number };                                    // 20 a second while recording
+  level: { dbfs: number; device?: string };                   // 20 a second while recording; device: the mic's name
   recordingStopped: { recording: Recording; reason: 'cap' | 'device' | 'closing' };
   transcript: { audioId: string; text: string | null; engine: string; locale: string;
                 error?: 'no-model' | 'unavailable' | 'failed' };
   speech: { status: SpeechStatus; progress?: number };
   agentChanged: {};  pdfChanged: { sha256: string };  folderRestored: {};
   menu: { command: string };                                  // e.g. 'send', 'makeVersion', 'zoomIn'
+  // Mac menu commands: send, makeVersion, wholeDocumentNote, connect, zoomIn, zoomOut, zoomReset, toggleSidebar,
+  // undo, redo, copyChangeList. A key the page handles itself (preventDefault) never reaches the menu.
 }

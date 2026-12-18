@@ -1,0 +1,79 @@
+{
+  "about": "What the browser demo's scripted agent says (web/src/host/demo-agent.ts). Every quote must be found on its page of v1.pdf; web/test/demo checks this. scripts/make-sample.mjs applies each change's html pair to v1.html to print version 2. All of it is invented.",
+  "agent": "Demo agent (a script, not AI)",
+  "notes": [
+    {
+      "key": "date",
+      "number": 1,
+      "page": 1,
+      "pin": "12 March 2027",
+      "sentence": "Construction starts on 12 March 2027 and finishes by 30 June 2027.",
+      "text": "Wrong date. We start building on the 14th of March, not the 12th.",
+      "reply": { "changes": ["date"] }
+    },
+    {
+      "key": "volunteers",
+      "number": 2,
+      "page": 1,
+      "pin": "85 volunteers",
+      "sentence": "Our 85 volunteers gave 3,400 hours last year.",
+      "text": "Is the volunteer number right? Page 2 says 58.",
+      "reply": { "question": "Page 1 says 85 volunteers, but page 2 says 58 active volunteers. Which number is right?" }
+    },
+    {
+      "key": "source",
+      "number": 3,
+      "page": 1,
+      "pin": "40 percent",
+      "sentence": "Households with a garden plot eat 40 percent more fresh vegetables.",
+      "text": "Where does the 40 percent come from? It needs a source.",
+      "reply": { "changes": ["source"] }
+    }
+  ],
+  "answer": {
+    "note": "volunteers",
+    "if58": "v58",
+    "if85": "v85",
+    "unclear": "I’m a script, so I need one number: 58 or 85?"
+  },
+  "changes": [
+    {
+      "key": "date",
+      "page": 1,
+      "quote": "Construction starts on 12 March 2027",
+      "replacement": "Construction starts on 14 March 2027",
+      "why": "You said building starts on 14 March. The timeline on page 2 says 14 March too.",
+      "html": ["Construction starts on 12 March 2027", "Construction starts on 14 March 2027"]
+    },
+    {
+      "key": "source",
+      "page": 1,
+      "quote": "eat 40 percent more fresh vegetables.",
+      "replacement": "eat 40 percent more fresh vegetables (Millbrook County Health Survey, 2024).",
+      "why": "The source file names this survey in a comment, but the citation never made it into the PDF.",
+      "html": ["eat 40 percent more fresh vegetables.<!-- Source: Millbrook County Health Survey, 2024 -->", "eat 40 percent more fresh vegetables (Millbrook County Health Survey, 2024)."]
+    },
+    {
+      "key": "v58",
+      "page": 1,
+      "quote": "Our 85 volunteers",
+      "replacement": "Our 58 volunteers",
+      "why": "You said 58 is right. Page 2 already says 58.",
+      "html": ["Our 85 volunteers", "Our 58 volunteers"]
+    },
+    {
+      "key": "v85",
+      "page": 2,
+      "quote": "58 active volunteers",
+      "replacement": "85 active volunteers",
+      "why": "You said 85 is right, so page 2 now matches page 1.",
+      "html": ["58 active volunteers", "85 active volunteers"]
+    }
+  ],
+  "messages": {
+    "newNote": "I’m a script, so I can’t read new notes. A real agent would reply here.",
+    "changedNote": "I’m a script, so I can only reply to the sample notes as they were first written. A real agent would reply here.",
+    "reply": "I’m a script, so I can’t read replies. A real agent would answer here.",
+    "laterRound": "I’m a script, and my part of the demo ends with version 2. A real agent would keep going."
+  }
+}

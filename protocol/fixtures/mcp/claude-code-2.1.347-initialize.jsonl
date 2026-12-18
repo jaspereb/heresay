@@ -1,0 +1,9 @@
+{"dir":"in","m":{"jsonrpc":"2.0","id":"server-discover-probe-1","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"claude-code","title":"Claude Code","version":"2.1.347","description":"Anthropic's agentic coding tool","websiteUrl":"https://claude.com/claude-code"},"io.modelcontextprotocol/clientCapabilities":{"roots":{"listChanged":true},"elicitation":{"form":{},"url":{}},"extensions":{"io.modelcontextprotocol/tasks":{}}}}}}}
+{"dir":"out","m":{"jsonrpc":"2.0","id":"server-discover-probe-1","error":{"code":-32601,"message":"not handled: server/discover"}}}
+{"dir":"in","m":{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"roots":{"listChanged":true},"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"claude-code","title":"Claude Code","version":"2.1.347","description":"Anthropic's agentic coding tool","websiteUrl":"https://claude.com/claude-code"}},"jsonrpc":"2.0","id":0}}
+{"dir":"out","m":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"logger","version":"0.0.1"}}}}
+{"dir":"in","m":{"jsonrpc":"2.0","method":"notifications/initialized"}}
+{"dir":"in","m":{"method":"tools/list","jsonrpc":"2.0","id":1}}
+{"dir":"out","m":{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"ping","description":"Returns pong.","inputSchema":{"type":"object","properties":{}}}]}}}
+{"dir":"in","m":{"method":"tools/call","params":{"name":"ping","arguments":{},"_meta":{"claudecode/toolUseId":"toolu_01VE3ZKCsG4rrNJiw3xgq6KK","progressToken":2}},"jsonrpc":"2.0","id":2}}
+{"dir":"out","m":{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"pong"}]}}}

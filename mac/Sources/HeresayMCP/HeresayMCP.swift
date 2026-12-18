@@ -1,20 +1,21 @@
 // heresay-mcp: the stdio MCP server and `check` (PROTOCOL.md §10). Foundation and HeresayCore only:
-// no packages, no networking, no Process, no PDF parsing. W0 skeleton: only --version works.
+// no packages, no networking, no Process, no PDF parsing.
 import Foundation
 import HeresayCore
 
 enum MCPCommand {
-    /// Runs the command line and returns what to print and the exit code.
+    /// Runs a one-shot command and returns what to print and the exit code. nil arguments mean "run the server".
     static func run(_ arguments: [String]) -> (stdout: String, stderr: String, code: Int32) {
-        switch arguments.dropFirst().first {
+        let args = Array(arguments.dropFirst())
+        switch args.first {
         case "--version", "-v":
             return ("heresay-mcp \(HeresayVersion.string)\n", "", 0)
         case "check":
-            return ("", "heresay-mcp check: not built yet\n", 2)
+            guard args.count == 2 else { return ("", "Usage: heresay-mcp check <folder or pdf>\n", 2) }
+            let outcome = Check.run(args[1])
+            return (outcome.lines.joined(separator: "\n") + "\n", "", outcome.code)
         case "--help", "-h":
             return (usage, "", 0)
-        case nil:
-            return ("", "heresay-mcp: the MCP server is not built yet\n", 1)
         default:
             return ("", usage, 2)
         }
@@ -32,6 +33,12 @@ enum MCPCommand {
 @main
 enum HeresayMCP {
     static func main() {
+        if CommandLine.arguments.count == 1 {
+            let server = MCPServer()
+            server.log = { FileHandle.standardError.write(Data("heresay-mcp: \($0)\n".utf8)) }
+            server.run()
+            exit(0)
+        }
         let r = MCPCommand.run(CommandLine.arguments)
         FileHandle.standardOutput.write(Data(r.stdout.utf8))
         FileHandle.standardError.write(Data(r.stderr.utf8))

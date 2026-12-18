@@ -15,8 +15,8 @@ site:             ## web, plus the rest of the GitHub Pages site in dist/site
 app: web          ## dist/Heresay.app: universal, hardened runtime, ad-hoc signed (or SIGN_ID)
 	scripts/bundle-app.sh
 
-dmg:              ## not built yet (release work)
-	@echo "make dmg: not built yet" >&2; exit 1
+dmg: app          ## dist/Heresay.dmg, dist/Heresay-mac.zip and dist/SHA256SUMS.txt (needs a universal app)
+	scripts/make-dmg.sh
 
 sample:           ## print the sample PDFs from samples/riverbend/*.html and rebuild the demo's data (needs Playwright's Chromium)
 	node scripts/make-sample.mjs --print

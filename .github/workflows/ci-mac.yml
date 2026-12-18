@@ -61,16 +61,32 @@ jobs:
       - name: heresay-mcp --version
         run: dist/Heresay.app/Contents/MacOS/heresay-mcp --version
 
+      - name: MCP smoke test (captured Claude Code handshakes, a whole fixture review)
+        run: node scripts/mcp-smoke.mjs dist/Heresay.app/Contents/MacOS/heresay-mcp
+
+      - name: heresay-mcp check on a copy of the fixture
+        run: |
+          cp -R protocol/fixtures "$RUNNER_TEMP/fixtures"
+          dist/Heresay.app/Contents/MacOS/heresay-mcp check "$RUNNER_TEMP/fixtures/riverbend.heresay"
+
       - name: Snapshot the app
         run: dist/Heresay.app/Contents/MacOS/Heresay --snapshot "$RUNNER_TEMP/heresay.png" --timeout 60
 
-      - name: Zip the app
-        run: ditto -c -k --keepParent dist/Heresay.app "$RUNNER_TEMP/Heresay-mac.zip"
+      - name: Disk image, zip and sums (as a release makes them)
+        run: scripts/make-dmg.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: heresay-app
-          path: ${{ runner.temp }}/Heresay-mac.zip
+          path: dist/Heresay-mac.zip
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heresay-dmg
+          path: |
+            dist/Heresay.dmg
+            dist/SHA256SUMS.txt
           retention-days: 7
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -87,10 +103,23 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: heresay-app
           path: ${{ runner.temp }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: heresay-dmg
+          path: ${{ runner.temp }}/dmg
 
       - name: Unzip
         run: ditto -x -k "$RUNNER_TEMP/Heresay-mac.zip" "$RUNNER_TEMP/app"
@@ -100,6 +129,25 @@ jobs:
 
       - name: heresay-mcp --version
         run: '"$RUNNER_TEMP/app/Heresay.app/Contents/MacOS/heresay-mcp" --version'
+
+      - name: MCP smoke test
+        run: node scripts/mcp-smoke.mjs "$RUNNER_TEMP/app/Heresay.app/Contents/MacOS/heresay-mcp"
+
+      - name: heresay-mcp check on a copy of the fixture
+        run: |
+          cp -R protocol/fixtures "$RUNNER_TEMP/fixtures"
+          "$RUNNER_TEMP/app/Heresay.app/Contents/MacOS/heresay-mcp" check "$RUNNER_TEMP/fixtures/riverbend.heresay"
+
+      - name: The disk image opens
+        run: |
+          cd "$RUNNER_TEMP/dmg" && shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+          hdiutil verify Heresay.dmg
+          MNT="$RUNNER_TEMP/mnt"
+          mkdir -p "$MNT"
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$MNT" Heresay.dmg
+          codesign --verify --deep --strict "$MNT/Heresay.app"
+          "$MNT/Heresay.app/Contents/MacOS/heresay-mcp" --version
+          hdiutil detach "$MNT"
 
       - name: Snapshot the app
         run: '"$RUNNER_TEMP/app/Heresay.app/Contents/MacOS/Heresay" --snapshot "$RUNNER_TEMP/heresay.png" --timeout 60'

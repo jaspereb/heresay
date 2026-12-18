@@ -1,0 +1,200 @@
+name: release
+
+# Push a tag such as v0.1.0 (it must match package.json) to build, test and publish Heresay.dmg, Heresay-mac.zip and
+# SHA256SUMS.txt, with build provenance. Developer ID signing and notarization run only when the secrets exist in the
+# `release` environment; without them the app is signed ad hoc.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+      SIGNED: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.NOTARY_KEY_P8_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use Xcode 26.2
+        run: |
+          XCODE=/Applications/Xcode_26.2.app
+          if [ ! -d "$XCODE" ]; then
+            XCODE=$(ls -d /Applications/Xcode_26.2*.app 2>/dev/null | sort -V | tail -1)
+          fi
+          if [ -z "$XCODE" ] || [ ! -d "$XCODE" ]; then
+            echo "::error::Xcode 26.2 is not on this runner. Available:"
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+          swift --version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: The tag matches the version
+        run: |
+          VERSION=$(node -p 'require("./package.json").version')
+          [ "$TAG" = "v$VERSION" ] || { echo "::error::tag $TAG doesn't match package.json version $VERSION"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Checks
+        run: |
+          node scripts/check-lockfile.mjs
+          scripts/check-forbidden.sh
+          node scripts/check-version.mjs
+
+      - name: Install (no install scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Icon tools
+        run: command -v rsvg-convert || brew install librsvg
+
+      - name: Web tests
+        run: |
+          node_modules/.bin/tsc --noEmit -p .
+          node --test "web/test/**/*.test.ts"
+
+      - name: Swift tests
+        run: swift test --package-path mac
+
+      - name: Build Heresay.app
+        run: make app
+
+      - name: Licences in the app
+        run: node scripts/check-licenses.mjs
+
+      - name: MCP smoke test
+        run: node scripts/mcp-smoke.mjs dist/Heresay.app/Contents/MacOS/heresay-mcp
+
+      - name: Signing keychain
+        if: env.SIGNED == 'true'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/release.keychain-db"
+          security create-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          umask 077
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+
+      - name: Sign the app with Developer ID
+        if: env.SIGNED == 'true'
+        env:
+          SIGN_ID: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          C=dist/Heresay.app/Contents
+          codesign --force --options runtime --timestamp --sign "$SIGN_ID" --identifier io.github.jaspereb.heresay.mcp "$C/MacOS/heresay-mcp"
+          codesign --force --options runtime --timestamp --entitlements mac/Resources/Heresay.entitlements --sign "$SIGN_ID" dist/Heresay.app
+          codesign --verify --deep --strict --verbose=2 dist/Heresay.app
+
+      - name: Notarization key
+        if: env.SIGNED == 'true'
+        env:
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+        run: |
+          umask 077
+          printf '%s' "$NOTARY_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          cat > "$RUNNER_TEMP/notarize.sh" <<'EOF'
+          #!/bin/bash
+          # notarize.sh <file>: submits to Apple's notary service, waits, and fails unless it is Accepted.
+          set -euo pipefail
+          OUT=$(xcrun notarytool submit "$1" --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER_ID" --wait --timeout 30m --output-format json)
+          echo "$OUT"
+          STATUS=$(printf '%s' "$OUT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).status))')
+          ID=$(printf '%s' "$OUT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).id))')
+          if [ "$STATUS" != "Accepted" ]; then
+            xcrun notarytool log "$ID" --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" || true
+            echo "::error::notarization of $1 ended with status $STATUS"
+            exit 1
+          fi
+          EOF
+          chmod +x "$RUNNER_TEMP/notarize.sh"
+
+      - name: Notarize and staple the app
+        if: env.SIGNED == 'true'
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          ditto -c -k --keepParent dist/Heresay.app "$RUNNER_TEMP/notarize-app.zip"
+          "$RUNNER_TEMP/notarize.sh" "$RUNNER_TEMP/notarize-app.zip"
+          xcrun stapler staple dist/Heresay.app
+          xcrun stapler validate dist/Heresay.app
+
+      - name: Disk image, zip and sums
+        env:
+          SIGN_ID: ${{ env.SIGNED == 'true' && secrets.MACOS_SIGN_IDENTITY || '' }}
+        run: scripts/make-dmg.sh
+
+      - name: Notarize and staple the disk image
+        if: env.SIGNED == 'true'
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          "$RUNNER_TEMP/notarize.sh" dist/Heresay.dmg
+          xcrun stapler staple dist/Heresay.dmg
+          xcrun stapler validate dist/Heresay.dmg
+          scripts/make-dmg.sh --sums
+          spctl --assess --type open --context context:primary-signature --verbose dist/Heresay.dmg
+
+      - name: Remove signing material
+        if: always() && env.SIGNED == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/cert.p12"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/Heresay.dmg
+            dist/Heresay-mac.zip
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$SIGNED" = true ]; then
+            OPENING="Signed with Developer ID and notarized by Apple."
+          else
+            OPENING="Not yet signed with a Developer ID, so the first time macOS blocks it: open System Settings › Privacy & Security and click Open Anyway (step-by-step pictures: https://jaspereb.github.io/heresay/install/)."
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Heresay $VERSION for macOS 15 or later (Apple silicon and Intel).
+
+          Download **Heresay.dmg**, open it and drag Heresay to Applications. $OPENING
+
+          Check a download: \`shasum -a 256 -c SHA256SUMS.txt\`, or \`gh attestation verify Heresay.dmg --repo $GITHUB_REPOSITORY\`.
+          EOF
+          # Draft first, so the assets are in place before the release is published (and becomes immutable).
+          gh release create "$TAG" --verify-tag --draft --title "Heresay $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release upload "$TAG" dist/Heresay.dmg dist/Heresay-mac.zip dist/SHA256SUMS.txt
+          gh release edit "$TAG" --draft=false --latest

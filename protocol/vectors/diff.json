@@ -1,0 +1,25 @@
+{
+  "about": "Word-diff vectors. Rules: protocol/PROTOCOL.md section 9.3. Offsets are UTF-16 code units in old.",
+  "fields": {"old": "the change's quote", "new": "the change's replacement", "hunks": "in order: strike old [start, end) and show insert after it; start == end means a caret (insertion only)"},
+  "cases": [
+    {"id": "diff-01", "name": "identical text has no hunks", "old": "Tool shed 3,150.00", "new": "Tool shed 3,150.00", "hunks": []},
+    {"id": "diff-02", "name": "one word replaced", "old": "Construction starts on 12 March 2027", "new": "Construction starts on 14 March 2027", "hunks": [{"start": 23, "end": 25, "insert": "14"}]},
+    {"id": "diff-03", "name": "digits between punctuation are their own tokens", "old": "Tool shed 3,150.00", "new": "Tool shed 3,400.00", "hunks": [{"start": 12, "end": 15, "insert": "400"}]},
+    {"id": "diff-04", "name": "a pure insertion is a caret with the new words", "old": "the tool shed", "new": "the new tool shed", "hunks": [{"start": 4, "end": 4, "insert": "new "}]},
+    {"id": "diff-05", "name": "an insertion at the end", "old": "finishes by 30 June", "new": "finishes by 30 June 2027", "hunks": [{"start": 19, "end": 19, "insert": " 2027"}]},
+    {"id": "diff-06", "name": "an empty replacement deletes the whole quote", "old": "Our 85 volunteers", "new": "", "hunks": [{"start": 0, "end": 17, "insert": ""}]},
+    {"id": "diff-07", "name": "a word deleted from the middle takes one space with it", "old": "a free workshop", "new": "a workshop", "hunks": [{"start": 2, "end": 7, "insert": ""}]},
+    {"id": "diff-08", "name": "edits separated only by whitespace merge into one hunk", "old": "the quick brown fox", "new": "a slow brown fox", "hunks": [{"start": 0, "end": 9, "insert": "a slow"}]},
+    {"id": "diff-09", "name": "a whole phrase replaced is one hunk", "old": "Tool shed", "new": "Garden store", "hunks": [{"start": 0, "end": 9, "insert": "Garden store"}]},
+    {"id": "diff-10", "name": "edits separated by a word stay separate", "old": "beds by March and shed by May", "new": "beds by April and shed by June", "hunks": [{"start": 8, "end": 13, "insert": "April"}, {"start": 26, "end": 29, "insert": "June"}]},
+    {"id": "diff-11", "name": "the first word changed", "old": "Twelve beds", "new": "Twenty beds", "hunks": [{"start": 0, "end": 6, "insert": "Twenty"}]},
+    {"id": "diff-12", "name": "a comma removed", "old": "Hello, world", "new": "Hello world", "hunks": [{"start": 5, "end": 6, "insert": ""}]},
+    {"id": "diff-13", "name": "whitespace runs are compared exactly", "old": "a  b", "new": "a b", "hunks": [{"start": 1, "end": 3, "insert": " "}]},
+    {"id": "diff-14", "name": "case matters", "old": "march 2027", "new": "March 2027", "hunks": [{"start": 0, "end": 5, "insert": "March"}]},
+    {"id": "diff-15", "name": "Chinese characters are one token each", "old": "東京都の人口", "new": "東京府の人口", "hunks": [{"start": 2, "end": 3, "insert": "府"}]},
+    {"id": "diff-16", "name": "ties prefer deleting before inserting", "old": "the school's beds", "new": "the schools' beds", "hunks": [{"start": 4, "end": 10, "insert": "schools"}, {"start": 11, "end": 12, "insert": ""}]},
+    {"id": "diff-17", "name": "ties keep the earliest equal token", "old": "a b a", "new": "a", "hunks": [{"start": 1, "end": 5, "insert": ""}]},
+    {"id": "diff-18", "name": "swapped words", "old": "red and blue", "new": "blue and red", "hunks": [{"start": 0, "end": 3, "insert": "blue"}, {"start": 8, "end": 12, "insert": "red"}]},
+    {"id": "diff-19", "name": "offsets count UTF-16 code units", "old": "\uD83C\uDF31 24 beds", "new": "\uD83C\uDF31 30 beds", "hunks": [{"start": 3, "end": 5, "insert": "30"}]}
+  ]
+}

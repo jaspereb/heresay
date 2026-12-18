@@ -1,0 +1,40 @@
+/* Design tokens from SPEC §9. Blue is the user's, red is the agent's; nothing else on the page uses them. */
+:root {
+  color-scheme: light dark;
+  --canvas: #E4E4E8;
+  --toolbar: #F4F4F6;
+  --sidebar: #F7F7F8;
+  --card: #FFFFFF;
+  --text: #1D1D1F;
+  --text-secondary: #6E6E73;
+  --separator: rgba(0, 0, 0, .09);
+  --blue: #0B63CE;
+  --blue-text: #0B63CE;
+  --red: #E0281F;
+  --red-text: #E0281F;
+  --red-tint: rgba(224, 40, 31, .09);
+  --amber-text: #A35200;
+  --amber-dot: #F29D0B;
+  --green-text: #1B7F3B;
+  --green-dot: #2DA44E;
+  --paper: #FFFFFF;
+  --font: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #161618;
+    --toolbar: #29292C;
+    --sidebar: #222225;
+    --card: #2C2C2F;
+    --text: #F2F2F5;
+    --text-secondary: #A1A1A6;
+    --separator: rgba(255, 255, 255, .09);
+    --blue: #2370E0;
+    --blue-text: #5AA1FF;
+    --red-text: #FF7A70;
+    --amber-text: #FFB340;
+    --amber-dot: #FFB340;
+    --green-text: #4CD07D;
+    --green-dot: #4CD07D;
+  }
+}

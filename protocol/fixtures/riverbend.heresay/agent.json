@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "round": 1,
+  "agent": {
+    "name": "Claude Code",
+    "source": "riverbend.html",
+    "build": "npm run pdf"
+  },
+  "changes": [
+    {
+      "id": "r1-c1",
+      "note": 1,
+      "rev": 1,
+      "page": 1,
+      "quote": "Construction starts on 12 March 2027",
+      "replacement": "Construction starts on 14 March 2027",
+      "why": "You said the build day moved to the 14th."
+    },
+    {
+      "id": "r1-c2",
+      "note": "n-b0dg3t7r",
+      "rev": 1,
+      "page": 2,
+      "describe": "Add a row \"Public liability insurance | 600.00\" above Total, and raise the total to 15,330.00.",
+      "area": {
+        "x": 0.1081,
+        "y": 0.1168,
+        "w": 0.7848,
+        "h": 0.1827
+      },
+      "why": "You asked for an insurance row."
+    },
+    {
+      "id": "r1-c3",
+      "note": 2,
+      "rev": 2,
+      "page": 1,
+      "quote": "Our 85 volunteers",
+      "replacement": "Our 58 volunteers",
+      "why": "You confirmed that 58 is right; page 2 already says 58."
+    }
+  ],
+  "messages": [
+    {
+      "id": "r1-m1",
+      "note": 2,
+      "rev": 1,
+      "kind": "question",
+      "text": "Page 1 says 85 volunteers and page 2 says 58 active volunteers. Which number is right?"
+    },
+    {
+      "id": "r1-m2",
+      "note": 3,
+      "rev": 1,
+      "kind": "answer",
+      "text": "The source file cites a 2024 county health survey for the 40 percent figure, but the citation was left out of the PDF. Say if you want it added as a footnote."
+    },
+    {
+      "id": "r1-m3",
+      "note": 5,
+      "rev": 1,
+      "kind": "decline",
+      "text": "The fund’s full name is already used the first time it appears, in the subtitle on page 1."
+    }
+  ],
+  "finished": {
+    "send": 2,
+    "summary": "1 change"
+  },
+  "applied": {}
+}

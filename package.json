@@ -1,0 +1,27 @@
+{
+  "name": "heresay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Click a spot on a PDF and say what should change. Your AI agent sends back red-ink edits you accept or reject.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/build-web.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test \"web/test/**/*.test.ts\"",
+    "e2e": "playwright test",
+    "serve": "node scripts/serve.mjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}

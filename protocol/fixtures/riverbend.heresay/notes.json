@@ -1,0 +1,248 @@
+{
+  "format": 1,
+  "app": "Heresay 0.1.0",
+  "review": {
+    "id": "h-7rvb2k4q",
+    "pdf": "../riverbend.pdf"
+  },
+  "round": {
+    "n": 1,
+    "pdfSha256": "96f481e8c0aebff1bdd9fc46bf3b5c060d48f258cf282200af294ee4edf6fdab"
+  },
+  "send": {
+    "seq": 2,
+    "next": "answer"
+  },
+  "nextNumber": 8,
+  "notes": [
+    {
+      "id": "n-d4te1c2m",
+      "number": 1,
+      "rev": 1,
+      "sentRev": 1,
+      "deleted": false,
+      "page": 1,
+      "anchor": {
+        "x": 0.7276,
+        "y": 0.3348
+      },
+      "context": {
+        "kind": "sentence",
+        "text": "Construction starts on 12 March 2027 and\nfinishes by 30 June 2027.",
+        "start": 571,
+        "end": 637,
+        "before": "ow vegetables for 40 households and the primary school next door, and\nwe host a free workshop on the first Saturday of every month.\n2. The project\nWe will turn the empty east lot into 24 raised beds, a tool shed and a rainwater tank. The east lot is\n600 square metres and has been unused since 2019. ",
+        "after": " The new beds will be ready for the spring planting.\n3. Who will benefit\nOur 85 volunteers gave 3,400 hours last year. With the east lot, we can offer 30 more households a\nplot, and the school’s classes can garden outdoors all year. Community gardens raise fresh\nvegetable intake by 40 percent.\n4. Wh"
+      },
+      "transcript": {
+        "text": "The build day moved. Construction starts on the 14th of March, not the 12th.",
+        "state": "done",
+        "edited": false,
+        "engine": "SpeechTranscriber",
+        "locale": "en-US"
+      },
+      "audio": {
+        "id": "n-d4te1c2m-1",
+        "durationMs": 2000,
+        "silent": false
+      },
+      "crop": "crops/n-d4te1c2m.png",
+      "replies": [],
+      "earlier": []
+    },
+    {
+      "id": "n-v0lc8nt5",
+      "number": 2,
+      "rev": 2,
+      "sentRev": 2,
+      "deleted": false,
+      "page": 1,
+      "anchor": {
+        "x": 0.1408,
+        "y": 0.4212
+      },
+      "context": {
+        "kind": "sentence",
+        "text": "Our 85 volunteers gave 3,400 hours last year.",
+        "start": 710,
+        "end": 755,
+        "before": "project\nWe will turn the empty east lot into 24 raised beds, a tool shed and a rainwater tank. The east lot is\n600 square metres and has been unused since 2019. Construction starts on 12 March 2027 and\nfinishes by 30 June 2027. The new beds will be ready for the spring planting.\n3. Who will benefit\n",
+        "after": " With the east lot, we can offer 30 more households a\nplot, and the school’s classes can garden outdoors all year. Community gardens raise fresh\nvegetable intake by 40 percent.\n4. What we ask for\nWe ask the fund for $14,730, which covers materials and equipment. Volunteers will do all of the\nbuildin"
+      },
+      "transcript": {
+        "text": "Is the volunteer number right? Page 2 says 58.",
+        "state": "done",
+        "edited": true,
+        "engine": null,
+        "locale": null
+      },
+      "audio": null,
+      "crop": "crops/n-v0lc8nt5.png",
+      "replies": [
+        {
+          "id": "u-r3ply58a",
+          "rev": 2,
+          "text": "58 is right. Use 58 on both pages.",
+          "audio": null
+        }
+      ],
+      "earlier": []
+    },
+    {
+      "id": "n-s0urce4x",
+      "number": 3,
+      "rev": 1,
+      "sentRev": 1,
+      "deleted": false,
+      "page": 1,
+      "anchor": {
+        "x": 0.2706,
+        "y": 0.4604
+      },
+      "context": {
+        "kind": "sentence",
+        "text": "Community gardens raise fresh\nvegetable intake by 40 percent.",
+        "start": 870,
+        "end": 931,
+        "before": " Construction starts on 12 March 2027 and\nfinishes by 30 June 2027. The new beds will be ready for the spring planting.\n3. Who will benefit\nOur 85 volunteers gave 3,400 hours last year. With the east lot, we can offer 30 more households a\nplot, and the school’s classes can garden outdoors all year. ",
+        "after": "\n4. What we ask for\nWe ask the fund for $14,730, which covers materials and equipment. Volunteers will do all of the\nbuilding work, so there are no labour costs. The budget is on page 2."
+      },
+      "transcript": {
+        "text": "Where does the 40 percent come from? It needs a source.",
+        "state": "done",
+        "edited": true,
+        "engine": null,
+        "locale": null
+      },
+      "audio": null,
+      "crop": "crops/n-s0urce4x.png",
+      "replies": [],
+      "earlier": []
+    },
+    {
+      "id": "n-b0dg3t7r",
+      "number": 4,
+      "rev": 1,
+      "sentRev": 1,
+      "deleted": false,
+      "page": 2,
+      "anchor": {
+        "x": 0.1081,
+        "y": 0.1168,
+        "w": 0.7848,
+        "h": 0.1827
+      },
+      "context": {
+        "kind": "box",
+        "text": "Item Amount ($)\nRaised beds (24, cedar) 7,200.00\nTool shed 3,150.00\nRainwater tank (5,000 L) 2,480.00\nSoil and compost 1,900.00\nTotal 14,730.00",
+        "start": 10,
+        "end": 153,
+        "before": "5. Budget\n",
+        "after": "\n6. Timeline\nStage Dates Work\nStage 1 March–April 2027 Clear the lot and build the beds\nStage 2 May 2027 Build the shed and fit the tank\nStage 3 June 2027 Fill the beds and plant\n7. Volunteers\n58 active volunteers keep the garden running. Each bed has a volunteer who looks after it, and the\ntool she"
+      },
+      "transcript": {
+        "text": "Add a row for public liability insurance, about 600 dollars.",
+        "state": "done",
+        "edited": true,
+        "engine": null,
+        "locale": null
+      },
+      "audio": null,
+      "crop": "crops/n-b0dg3t7r.png",
+      "replies": [],
+      "earlier": []
+    },
+    {
+      "id": "n-wh0led0c",
+      "number": 5,
+      "rev": 1,
+      "sentRev": 1,
+      "deleted": false,
+      "page": null,
+      "anchor": null,
+      "context": null,
+      "transcript": {
+        "text": "Use the fund’s full name the first time it appears.",
+        "state": "done",
+        "edited": true,
+        "engine": null,
+        "locale": null
+      },
+      "audio": null,
+      "crop": null,
+      "replies": [],
+      "earlier": []
+    },
+    {
+      "id": "n-t1mel1n6",
+      "number": 6,
+      "rev": 1,
+      "sentRev": 0,
+      "deleted": false,
+      "page": 2,
+      "anchor": {
+        "x": 0.249,
+        "y": 0.4212
+      },
+      "context": {
+        "kind": "row",
+        "text": "Stage 2 | May 2027 | Build the shed and fit the tank",
+        "start": 241,
+        "end": 289,
+        "before": "5. Budget\nItem Amount ($)\nRaised beds (24, cedar) 7,200.00\nTool shed 3,150.00\nRainwater tank (5,000 L) 2,480.00\nSoil and compost 1,900.00\nTotal 14,730.00\n6. Timeline\nStage Dates Work\nStage 1 March–April 2027 Clear the lot and build the beds\n",
+        "after": "\nStage 3 June 2027 Fill the beds and plant\n7. Volunteers\n58 active volunteers keep the garden running. Each bed has a volunteer who looks after it, and the\ntool shed is open whenever a volunteer is on site.\n8. Contact\nQuestions about this application go to the garden coordinator, at the garden on Sa"
+      },
+      "transcript": {
+        "text": "Move stage 2 to July.",
+        "state": "done",
+        "edited": true,
+        "engine": null,
+        "locale": null
+      },
+      "audio": null,
+      "crop": null,
+      "replies": [],
+      "earlier": []
+    },
+    {
+      "id": "n-de1eted9",
+      "number": 7,
+      "rev": 1,
+      "sentRev": 0,
+      "deleted": true,
+      "page": 1,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.02
+      },
+      "context": {
+        "kind": "none",
+        "text": "",
+        "start": 0,
+        "end": 0,
+        "before": "",
+        "after": ""
+      },
+      "transcript": {
+        "text": "Test",
+        "state": "done",
+        "edited": true,
+        "engine": null,
+        "locale": null
+      },
+      "audio": null,
+      "crop": null,
+      "replies": [],
+      "earlier": []
+    }
+  ],
+  "decisions": {
+    "r1-c1": {
+      "verdict": "accepted"
+    },
+    "r1-c2": {
+      "verdict": "rejected"
+    }
+  },
+  "check": []
+}

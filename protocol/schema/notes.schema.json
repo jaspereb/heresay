@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jaspereb.github.io/heresay/schema/notes.schema.json",
+  "title": "Heresay notes.json (format 1)",
+  "description": "Written only by the Heresay app. See protocol/PROTOCOL.md §5.3. Unknown keys are refused when the app writes this file; readers ignore them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "app", "review", "round", "send", "nextNumber", "notes", "decisions", "check"],
+  "properties": {
+    "format": { "const": 1 },
+    "app": { "type": "string", "pattern": "^Heresay [0-9A-Za-z.+-]+$", "maxLength": 64 },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "pdf"],
+      "properties": {
+        "id": { "$ref": "#/$defs/reviewId" },
+        "pdf": { "type": "string", "minLength": 1, "maxLength": 4096, "$comment": "\"../<name>.pdf\" next to the PDF; an absolute path in the fallback folder" }
+      }
+    },
+    "round": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["n", "pdfSha256"],
+      "properties": {
+        "n": { "type": "integer", "minimum": 1 },
+        "pdfSha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "send": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["seq", "next"],
+          "properties": {
+            "seq": { "type": "integer", "minimum": 1 },
+            "next": { "enum": ["answer", "apply"] }
+          }
+        }
+      ]
+    },
+    "nextNumber": { "type": "integer", "minimum": 1 },
+    "notes": { "type": "array", "maxItems": 2000, "items": { "$ref": "#/$defs/note" } },
+    "decisions": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/changeId" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["verdict"],
+        "properties": { "verdict": { "enum": ["accepted", "rejected"] } }
+      }
+    },
+    "check": { "type": "array", "items": { "$ref": "#/$defs/checkItem" } }
+  },
+  "$defs": {
+    "reviewId": { "type": "string", "pattern": "^h-[0-9a-z]{8}$" },
+    "noteId": { "type": "string", "pattern": "^n-[0-9a-z]{8}$" },
+    "replyId": { "type": "string", "pattern": "^u-[0-9a-z]{8}$" },
+    "noteAudioId": { "type": "string", "pattern": "^n-[0-9a-z]{8}-[1-9][0-9]{0,3}$" },
+    "changeId": { "type": "string", "pattern": "^r[1-9][0-9]{0,5}-c[1-9][0-9]{0,5}$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "fraction": { "type": "number", "minimum": 0, "maximum": 1 },
+    "text": {
+      "$comment": "Free text: no control characters except \\n and \\t. 20,000 characters at most.",
+      "type": "string",
+      "maxLength": 20000,
+      "pattern": "^[^\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F]*$"
+    },
+    "anchor": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "y"],
+          "properties": { "x": { "$ref": "#/$defs/fraction" }, "y": { "$ref": "#/$defs/fraction" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "y", "w", "h"],
+          "properties": {
+            "x": { "$ref": "#/$defs/fraction" }, "y": { "$ref": "#/$defs/fraction" },
+            "w": { "$ref": "#/$defs/fraction" }, "h": { "$ref": "#/$defs/fraction" }
+          }
+        }
+      ]
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text", "start", "end", "before", "after"],
+      "properties": {
+        "kind": { "enum": ["row", "sentence", "box", "none"] },
+        "text": { "$ref": "#/$defs/text" },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 },
+        "before": { "$ref": "#/$defs/text", "maxLength": 300 },
+        "after": { "$ref": "#/$defs/text", "maxLength": 300 }
+      }
+    },
+    "transcript": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "state", "edited", "engine", "locale"],
+      "properties": {
+        "text": { "$ref": "#/$defs/text" },
+        "state": { "enum": ["pending", "done", "failed"] },
+        "edited": { "type": "boolean" },
+        "engine": { "type": ["string", "null"], "maxLength": 64 },
+        "locale": { "type": ["string", "null"], "maxLength": 35 }
+      }
+    },
+    "audio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "durationMs", "silent"],
+      "properties": {
+        "id": { "$ref": "#/$defs/noteAudioId" },
+        "durationMs": { "type": "integer", "minimum": 0, "maximum": 300000 },
+        "silent": { "type": "boolean" }
+      }
+    },
+    "reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rev", "text", "audio"],
+      "properties": {
+        "id": { "$ref": "#/$defs/replyId" },
+        "rev": { "type": "integer", "minimum": 2 },
+        "text": { "$ref": "#/$defs/text" },
+        "audio": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/replyId" }] },
+        "state": { "enum": ["pending", "done", "failed"], "$comment": "Transcription state of a spoken reply; missing means done." }
+      }
+    },
+    "earlierItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["round", "from", "text"],
+      "properties": {
+        "round": { "type": "integer", "minimum": 1 },
+        "from": { "enum": ["agent", "you"] },
+        "kind": { "enum": ["answer", "question", "decline", "change"] },
+        "text": { "$ref": "#/$defs/text" }
+      }
+    },
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "number", "rev", "sentRev", "deleted", "page", "anchor", "context", "transcript", "audio", "crop", "replies", "earlier"],
+      "properties": {
+        "id": { "$ref": "#/$defs/noteId" },
+        "number": { "type": "integer", "minimum": 1 },
+        "rev": { "type": "integer", "minimum": 1 },
+        "sentRev": { "type": "integer", "minimum": 0 },
+        "deleted": { "type": "boolean" },
+        "page": { "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1 }] },
+        "anchor": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/anchor" }] },
+        "anchorStale": { "type": "boolean" },
+        "context": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/context" }] },
+        "transcript": { "$ref": "#/$defs/transcript" },
+        "audio": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/audio" }] },
+        "crop": { "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^crops/n-[0-9a-z]{8}\\.png$" }] },
+        "replies": { "type": "array", "items": { "$ref": "#/$defs/reply" } },
+        "earlier": { "type": "array", "items": { "$ref": "#/$defs/earlierItem" } }
+      }
+    },
+    "checkItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["change", "page", "quote", "replacement", "found"],
+      "properties": {
+        "change": { "$ref": "#/$defs/changeId" },
+        "page": { "type": "integer", "minimum": 1 },
+        "quote": { "$ref": "#/$defs/text" },
+        "replacement": { "$ref": "#/$defs/text", "maxLength": 10000 },
+        "found": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleExecutable</key><string>Heresay</string>
+  <key>CFBundleIdentifier</key><string>io.github.jaspereb.heresay</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Heresay</string>
+  <key>CFBundleDisplayName</key><string>Heresay</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <!-- scripts/bundle-app.sh sets both versions from package.json. -->
+  <key>CFBundleShortVersionString</key><string>0.0.0</string>
+  <key>CFBundleVersion</key><string>0</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSSupportsAutomaticTermination</key><false/>
+  <key>NSMicrophoneUsageDescription</key><string>Heresay records the voice notes you leave on a page. Audio stays on this Mac.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Heresay turns your voice notes into text on this Mac.</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright 2026 jaspereb. Apache License 2.0.</string>
+  <!-- Opens PDFs as a viewer, never as the default PDF app. -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>PDF document</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>

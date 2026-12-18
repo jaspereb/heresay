@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jaspereb.github.io/heresay/schema/agent.schema.json",
+  "title": "Heresay agent.json (format 1)",
+  "description": "Written by the agent, read by Heresay. See protocol/PROTOCOL.md §5.5. Readers ignore unknown keys. Rules a schema can't express (rev not above the note's sentRev, quotes found on the page, ids never reused) are checked by `heresay-mcp check`.",
+  "type": "object",
+  "required": ["format", "round"],
+  "properties": {
+    "format": { "const": 1 },
+    "round": { "type": "integer", "minimum": 1 },
+    "agent": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*$" },
+        "source": { "type": ["string", "null"], "maxLength": 4096 },
+        "build": { "type": ["string", "null"], "maxLength": 4096 }
+      }
+    },
+    "changes": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/change" } },
+    "messages": { "type": "array", "maxItems": 2000, "items": { "$ref": "#/$defs/message" } },
+    "finished": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["send", "summary"],
+          "properties": {
+            "send": { "type": "integer", "minimum": 1 },
+            "summary": { "$ref": "#/$defs/text" }
+          }
+        }
+      ]
+    },
+    "applied": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/changeId" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "reason": { "$ref": "#/$defs/text" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "changeId": { "type": "string", "pattern": "^r[1-9][0-9]{0,5}-c[1-9][0-9]{0,5}$" },
+    "messageId": { "type": "string", "pattern": "^r[1-9][0-9]{0,5}-m[1-9][0-9]{0,5}$" },
+    "noteRef": {
+      "$comment": "A note's number or its id.",
+      "oneOf": [
+        { "type": "integer", "minimum": 1 },
+        { "type": "string", "pattern": "^n-[0-9a-z]{8}$" }
+      ]
+    },
+    "text": {
+      "$comment": "Free text: no control characters except \\n and \\t. 20,000 characters at most.",
+      "type": "string",
+      "maxLength": 20000,
+      "pattern": "^[^\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F]*$"
+    },
+    "fraction": { "type": "number", "minimum": 0, "maximum": 1 },
+    "area": {
+      "type": "object",
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "$ref": "#/$defs/fraction" }, "y": { "$ref": "#/$defs/fraction" },
+        "w": { "$ref": "#/$defs/fraction" }, "h": { "$ref": "#/$defs/fraction" }
+      }
+    },
+    "change": {
+      "oneOf": [
+        {
+          "title": "A text change: replace a quote from the page",
+          "type": "object",
+          "required": ["id", "note", "rev", "page", "quote", "replacement"],
+          "not": { "required": ["describe"] },
+          "properties": {
+            "id": { "$ref": "#/$defs/changeId" },
+            "note": { "$ref": "#/$defs/noteRef" },
+            "rev": { "type": "integer", "minimum": 1 },
+            "page": { "type": "integer", "minimum": 1 },
+            "quote": { "$ref": "#/$defs/text", "minLength": 3 },
+            "replacement": { "$ref": "#/$defs/text", "maxLength": 10000 },
+            "why": { "$ref": "#/$defs/text" }
+          }
+        },
+        {
+          "title": "A described change: anything that isn't text (a chart, the layout)",
+          "type": "object",
+          "required": ["id", "note", "rev", "describe"],
+          "not": { "anyOf": [{ "required": ["quote"] }, { "required": ["replacement"] }] },
+          "properties": {
+            "id": { "$ref": "#/$defs/changeId" },
+            "note": { "$ref": "#/$defs/noteRef" },
+            "rev": { "type": "integer", "minimum": 1 },
+            "page": { "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1 }] },
+            "describe": { "$ref": "#/$defs/text", "minLength": 1 },
+            "area": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/area" }] },
+            "why": { "$ref": "#/$defs/text" }
+          }
+        }
+      ]
+    },
+    "message": {
+      "type": "object",
+      "required": ["id", "note", "rev", "kind", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/messageId" },
+        "note": { "$ref": "#/$defs/noteRef" },
+        "rev": { "type": "integer", "minimum": 1 },
+        "kind": { "enum": ["answer", "question", "decline"] },
+        "text": { "$ref": "#/$defs/text", "minLength": 1 }
+      }
+    }
+  }
+}

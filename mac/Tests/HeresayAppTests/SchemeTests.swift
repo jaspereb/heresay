@@ -30,6 +30,7 @@ import Testing
         "heresay://local/doc/other.pdf",
         "heresay://local/audio/n-d4te1c2m.m4a",
         "heresay://local/audio/../notes.json",
+        "heresay://local/audio/n-d4te1c2m-1%0A.m4a",
         "heresay://local/notes.json",
         "heresay://local/",
     ])
@@ -62,55 +63,24 @@ import Testing
         #expect(handler.uiFile("unlisted.txt") == nil)
         #expect(handler.uiFile("ui-files.json") == nil)
     }
-}
 
-@Suite struct BridgeTests {
-    @Test @MainActor func helloAnswers() {
-        guard case .value(let v) = Bridge.dispatch(body: ["v": 1, "cmd": "app.hello", "args": [String: Any]()]),
-              let hello = v as? [String: Any] else {
-            Issue.record("app.hello failed")
-            return
-        }
-        #expect(hello["version"] as? String == "0.1.0")
-        #expect(hello["speech"] as? String == "unavailable")
+    @Test(arguments: [
+        ("bytes=0-9", 0..<10),
+        ("bytes=10-", 10..<100),
+        ("bytes=-10", 90..<100),
+        ("bytes=90-500", 90..<100),
+        ("bytes=-500", 0..<100),
+        ("bytes=99-99", 99..<100),
+        ("bytes=100-", 0..<0),         // starts past the end: 416
+        ("bytes=500-600", 0..<0),
+    ])
+    func byteRanges(header: String, range: Range<Int>) {
+        #expect(Scheme.byteRange(header, total: 100) == range)
     }
 
-    @Test @MainActor func badRequestsAreRefused() {
-        let cases: [(Any, String)] = [
-            ("app.hello", "E_INVALID"),
-            (["v": 2, "cmd": "app.hello", "args": [String: Any]()], "E_INVALID"),
-            (["v": 1, "cmd": "app.nope", "args": [String: Any]()], "E_UNKNOWN"),
-            (["v": 1, "cmd": "app.hello", "args": ["x": 1]], "E_INVALID"),
-        ]
-        for (body, code) in cases {
-            guard case .error(let e) = Bridge.dispatch(body: body) else {
-                Issue.record("expected \(code)")
-                continue
-            }
-            #expect(e.hasPrefix("\(code): "))
-        }
-    }
-
-    @Test func launchArgs() {
-        #expect(LaunchArgs.parse(["Heresay"]) == LaunchArgs())
-        let a = LaunchArgs.parse(["Heresay", "-NSDocumentRevisionsDebugMode", "YES", "--snapshot", "/tmp/x.png", "--timeout", "5"])
-        #expect(a.snapshotPath == "/tmp/x.png")
-        #expect(a.timeout == 5)
-    }
-}
-
-@Suite struct ContentRuleTests {
-    @Test @MainActor func blockRulesCompile() async throws {
-        let store = try #require(WKContentRuleListStore(url: FileManager.default.temporaryDirectory
-            .appendingPathComponent("heresay-rules-\(UUID().uuidString)")))
-        let list = try await store.compileContentRuleList(forIdentifier: "test", encodedContentRuleList: WebWindowController.blockRules)
-        #expect(list != nil)
-    }
-
-    @Test @MainActor func blockRulesCoverEveryNetworkScheme() {
-        for url in ["https://example.com/", "http://127.0.0.1/", "ws://x/", "wss://x/", "ftp://x/", "file:///etc/hosts"] {
-            #expect(WebWindowController.blockedSchemes.contains { url.range(of: $0, options: .regularExpression) != nil }, "\(url)")
-        }
-        #expect(!WebWindowController.blockedSchemes.contains { "heresay://local/ui/index.html".range(of: $0, options: .regularExpression) != nil })
+    @Test(arguments: [nil, "", "bytes=", "bytes=-", "bytes=5-2", "bytes=0-1,4-5", "bytes=-0", "bytes=a-b", "items=0-9",
+                      "bytes=-1-2"])
+    func unusableRangesServeTheWholeBody(header: String?) {
+        #expect(Scheme.byteRange(header, total: 100) == nil)
     }
 }

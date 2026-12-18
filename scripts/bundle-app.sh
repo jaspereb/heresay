@@ -39,6 +39,13 @@ scripts/make-icon.sh "$C/Resources/AppIcon.icns"
 cp -R dist/web "$C/Resources/web"
 cp LICENSE NOTICE THIRD_PARTY_NOTICES.md "$C/Resources/Licenses/"
 cp protocol/AGENT-INSTRUCTIONS.md "$C/Resources/AGENT-INSTRUCTIONS.md"
+# The first-run sample (SPEC §5), copied into Application Support on first launch.
+if [ -f samples/riverbend/v1.pdf ]; then
+  mkdir -p "$C/Resources/Sample"
+  cp samples/riverbend/v1.pdf "$C/Resources/Sample/Riverbend grant application.pdf"
+else
+  echo "bundle-app: warning: samples/riverbend/v1.pdf is missing, so the app has no sample" >&2
+fi
 
 # 3. Sign: the helper first (no entitlements), then the app (audio-input only). No --deep.
 codesign --force --options runtime --sign "$SIGN_ID" --identifier io.github.jaspereb.heresay.mcp "$C/MacOS/heresay-mcp"

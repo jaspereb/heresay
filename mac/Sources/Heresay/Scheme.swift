@@ -1,5 +1,16 @@
 // The heresay://local scheme (PROTOCOL.md §12): routes, response headers and the CSP.
+//
+// | Route                  | Serves                                                          |
+// | /ui/<path>             | Resources/web files listed in the build's ui-files.json         |
+// | /doc/current.pdf       | history/round-N/document.pdf, the current round's copy          |
+// | /doc/incoming.pdf      | the live PDF, only while its hash differs from the copy         |
+// | /audio/<audio id>.m4a  | audio/<audio id>.m4a; the id must match its pattern             |
+//
+// Every response carries the exact Content-Type, Content-Length, the CSP, nosniff and no-store. Queries, fragments,
+// "..", "." and any percent-encoding are refused. PDFs and audio also answer byte ranges (WebKit's media player asks
+// for them).
 import Foundation
+import HeresayCore
 import WebKit
 
 enum Scheme {
@@ -30,10 +41,10 @@ enum Scheme {
     /// The route for a request URL, or nil when it is refused: another scheme or host, a query, a fragment,
     /// any percent-encoding, backslashes, empty, "." or ".." segments, or an unknown path.
     static func route(_ url: URL) -> Route? {
-        guard url.scheme == name, url.host() == host, url.port == nil, url.user() == nil,
+        guard url.scheme == name, url.host() == host, url.port == nil, url.user() == nil, url.password() == nil,
               url.query() == nil, url.fragment() == nil else { return nil }
         let path = url.path(percentEncoded: true)
-        guard path.hasPrefix("/"), !path.contains("%"), !path.contains("\\") else { return nil }
+        guard path.hasPrefix("/"), !path.contains("%"), !path.contains("\\"), path.utf8.count <= 512 else { return nil }
         let segments = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
         guard segments.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
         switch segments.first {
@@ -47,8 +58,7 @@ enum Scheme {
             }
         case "audio" where segments.count == 2 && segments[1].hasSuffix(".m4a"):
             let id = String(segments[1].dropLast(4))
-            let ok = id.range(of: #"^(n-[0-9a-z]{8}-[1-9][0-9]{0,3}|u-[0-9a-z]{8})$"#, options: .regularExpression) != nil
-            return ok ? .audio(id) : nil
+            return AudioFiles.isAudioId(id) ? .audio(id) : nil
         default:
             return nil
         }
@@ -78,13 +88,45 @@ enum Scheme {
             "Cache-Control": "no-store",
         ]
     }
+
+    /// Parses a single `Range: bytes=a-b`, `bytes=a-` or `bytes=-n` against a body of `total` bytes.
+    /// nil: no usable range (serve the whole body). An empty range means "unsatisfiable" (416).
+    static func byteRange(_ header: String?, total: Int) -> Range<Int>? {
+        guard let header, header.hasPrefix("bytes="), !header.contains(",") else { return nil }
+        let spec = header.dropFirst(6)
+        let parts = spec.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let a = Int(parts[0]), b = Int(parts[1])
+        switch (parts[0].isEmpty, parts[1].isEmpty) {
+        case (false, _):
+            guard let a, a >= 0 else { return nil }
+            guard a < total else { return 0..<0 }
+            let end = parts[1].isEmpty ? total - 1 : min(b ?? -1, total - 1)
+            return end >= a ? a..<(end + 1) : nil
+        case (true, false):
+            guard let b, b > 0 else { return nil }
+            return max(0, total - b)..<total
+        default:
+            return nil
+        }
+    }
 }
 
-/// Serves heresay://local. W0 serves only /ui/ files listed in ui-files.json; /doc/ and /audio/ come with sessions.
+/// What the scheme handler needs from the window's open review.
+@MainActor
+protocol SchemeDocument: AnyObject {
+    func currentPDF() async throws -> Data
+    func incomingPDF() async throws -> Data?
+    func audio(_ id: String) async throws -> Data?
+}
+
+/// Serves heresay://local for one window.
 @MainActor
 final class SchemeHandler: NSObject, WKURLSchemeHandler {
     let webRoot: URL
     let allowed: Set<String>
+    weak var document: SchemeDocument?
+    private var active: Set<ObjectIdentifier> = []
 
     init(webRoot: URL) {
         self.webRoot = webRoot.standardizedFileURL.resolvingSymlinksInPath()
@@ -94,23 +136,60 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        guard let url = task.request.url, let route = Scheme.route(url) else {
+        guard let url = task.request.url, let route = Scheme.route(url), task.request.httpMethod ?? "GET" == "GET" else {
             respond(task, status: 400, data: Data("bad request".utf8), mime: "text/plain; charset=utf-8")
             return
         }
-        switch route {
-        case .ui(let rel):
+        if case .ui(let rel) = route {
             if let data = uiFile(rel) {
                 respond(task, status: 200, data: data, mime: Scheme.mimeType(forExtension: (rel as NSString).pathExtension))
             } else {
                 respond(task, status: 404, data: Data("not found".utf8), mime: "text/plain; charset=utf-8")
             }
-        case .doc, .audio:
-            respond(task, status: 404, data: Data("not found".utf8), mime: "text/plain; charset=utf-8")
+            return
+        }
+        // Documents and audio come from disk off the main thread; the task may be stopped meanwhile.
+        let key = ObjectIdentifier(task)
+        active.insert(key)
+        let range = task.request.value(forHTTPHeaderField: "Range")
+        nonisolated(unsafe) let t = task
+        Task { @MainActor in
+            let (status, data, mime) = await self.load(route)
+            guard self.active.remove(key) != nil else { return }
+            if status == 200, let range, let r = Scheme.byteRange(range, total: data.count) {
+                self.respondRange(t, data: data, range: r, mime: mime)
+            } else {
+                self.respond(t, status: status, data: data, mime: mime)
+            }
         }
     }
 
-    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        active.remove(ObjectIdentifier(task))
+    }
+
+    private func load(_ route: Scheme.Route) async -> (Int, Data, String) {
+        let notFound = (404, Data("not found".utf8), "text/plain; charset=utf-8")
+        guard let document else { return notFound }
+        do {
+            switch route {
+            case .doc(current: true):
+                return (200, try await document.currentPDF(), Scheme.mimeType(forExtension: "pdf"))
+            case .doc(current: false):
+                guard let data = try await document.incomingPDF() else { return notFound }
+                return (200, data, Scheme.mimeType(forExtension: "pdf"))
+            case .audio(let id):
+                guard let data = try await document.audio(id) else { return notFound }
+                return (200, data, Scheme.mimeType(forExtension: "m4a"))
+            case .ui:
+                return notFound
+            }
+        } catch let e as ReviewError where e.code == .tooLarge {
+            return (413, Data("too large".utf8), "text/plain; charset=utf-8")
+        } catch {
+            return notFound
+        }
+    }
 
     /// A file from Resources/web, only if the build listed it, it is a regular file and it stays inside the web root.
     func uiFile(_ rel: String) -> Data? {
@@ -123,11 +202,34 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private func respond(_ task: any WKURLSchemeTask, status: Int, data: Data, mime: String) {
+        var headers = Scheme.headers(mime: mime, length: data.count)
+        if mime == "application/pdf" || mime == "audio/mp4" { headers["Accept-Ranges"] = "bytes" }
         guard let url = task.request.url,
               let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
-                                             headerFields: Scheme.headers(mime: mime, length: data.count)) else { return }
+                                             headerFields: headers) else { return }
         task.didReceive(response)
         task.didReceive(data)
+        task.didFinish()
+    }
+
+    private func respondRange(_ task: any WKURLSchemeTask, data: Data, range: Range<Int>, mime: String) {
+        guard let url = task.request.url else { return }
+        if range.isEmpty {
+            var h = Scheme.headers(mime: "text/plain; charset=utf-8", length: 0)
+            h["Content-Range"] = "bytes */\(data.count)"
+            if let r = HTTPURLResponse(url: url, statusCode: 416, httpVersion: "HTTP/1.1", headerFields: h) {
+                task.didReceive(r)
+                task.didReceive(Data())
+                task.didFinish()
+            }
+            return
+        }
+        var h = Scheme.headers(mime: mime, length: range.count)
+        h["Accept-Ranges"] = "bytes"
+        h["Content-Range"] = "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(data.count)"
+        guard let r = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: h) else { return }
+        task.didReceive(r)
+        task.didReceive(data.subdata(in: range))
         task.didFinish()
     }
 }

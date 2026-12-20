@@ -1,6 +1,7 @@
 // The access rule (PROTOCOL.md §10, ARCHITECTURE §9): `document` is a PDF or its `.heresay` folder; the server works
 // only on a folder with an app-made notes.json whose review.pdf is that PDF; it reads notes.json, text.json and
-// crops/*.png, never audio, writes only agent.json, and refuses a folder with any symlink in it.
+// crops/*.png, never audio, hashes the live PDF (never parses it), writes only agent.json, and refuses a folder with
+// any symlink in it.
 import Foundation
 import HeresayCore
 
@@ -60,6 +61,16 @@ struct Review {
             throw ToolError("AGENT_FILE_BROKEN",
                             "agent.json has a mistake at line \(e.line), column \(e.column): \(e.message). Fix it (or delete the file if you have nothing in it to keep), then try again.")
         }
+    }
+
+    /// Whether the live PDF has been rebuilt since this round started: `unchanged` while its bytes still hash to
+    /// `round.pdfSha256` (the copy in history/), `rebuilt` once they differ, `missing` while it isn't there (a build
+    /// may have removed it for a moment). The PDF is only hashed, never parsed.
+    enum PDFState: String { case unchanged, rebuilt, missing }
+
+    var pdfState: PDFState {
+        guard SafeFile.kind(pdf) == .file, let sha = try? SafeFile.sha256(pdf) else { return .missing }
+        return sha == notes.round.pdfSha256 ? .unchanged : .rebuilt
     }
 
     /// The current snapshot: notes.json plus agent.json, if agent.json is for this round.

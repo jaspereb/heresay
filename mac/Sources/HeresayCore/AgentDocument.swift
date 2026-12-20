@@ -53,9 +53,16 @@ public struct AgentDocument: Sendable {
 
     public var format: Int? { json["format"]?.int }
     public var round: Int? { json["round"]?.int }
+    /// `source` and `build` that are `""` (or only spaces) count as not given.
     public var agent: AgentInfo? {
         guard let o = json["agent"]?.object, let name = o["name"]?.string else { return nil }
-        return AgentInfo(name: name, source: o["source"]?.string, build: o["build"]?.string)
+        return AgentInfo(name: name, source: Self.given(o["source"]), build: Self.given(o["build"]))
+    }
+
+    /// A `source` or `build` string, or nil when it is missing, not text, or blank.
+    static func given(_ v: JSON?) -> String? {
+        guard let s = v?.string, !isBlank(s) else { return nil }
+        return s
     }
     public var finished: Finished? {
         guard let o = json["finished"]?.object, let send = o["send"]?.int else { return nil }
@@ -100,8 +107,13 @@ public struct AgentDocument: Sendable {
     public mutating func setAgent(_ info: AgentInfo) {
         var o = json["agent"]?.object ?? JSONObject()
         o["name"] = JSON(info.name)
-        if let s = info.source { o["source"] = JSON(s) }
-        if let b = info.build { o["build"] = JSON(b) }
+        for (key, value) in [("source", info.source), ("build", info.build)] {
+            if let value {
+                o[key] = JSON(value)
+            } else if let s = o[key]?.string, Self.isBlank(s) {
+                o[key] = nil // "" is not a command: don't keep it
+            }
+        }
         json["agent"] = .object(o)
         reorder()
     }

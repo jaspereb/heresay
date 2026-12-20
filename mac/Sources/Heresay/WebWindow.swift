@@ -101,6 +101,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
         let contentSize = size ?? NSSize(width: min(1280, screen.width - 80), height: min(860, screen.height - 60))
         let frame = NSRect(origin: .zero, size: contentSize)
         webView = HeresayWebView(frame: frame, configuration: config)
+        if testMode { Self.keepDrawingWhileCovered(webView) }
         #if DEBUG
         webView.isInspectable = true
         #else
@@ -140,8 +141,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
         guard let window else { return }
         if snapshotPath != nil || testMode {
             // Test runs must never appear on the user's screen or take focus: the window is fully transparent,
-            // ignores the mouse, has no shadow and stays out of the window cycle. WebKit keeps drawing because
-            // inactiveSchedulingPolicy is .none, and snapshots render the web view, not the screen.
+            // ignores the mouse, has no shadow and stays out of the window cycle. WebKit keeps drawing because of
+            // keepDrawingWhileCovered and inactiveSchedulingPolicy .none; snapshots render the web view, not the screen.
             window.alphaValue = 0
             window.ignoresMouseEvents = true
             window.hasShadow = false
@@ -497,6 +498,19 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
 
     // MARK: Snapshot mode (--snapshot <png>): waits for <html data-state>, writes a PNG, quits.
 
+    /// Test runs use an invisible window, which macOS reports as covered, so WebKit marks the page hidden and stops
+    /// drawing it (no PDF pages, animations frozen). WebKit's own test runner turns occlusion detection off for the
+    /// same reason. It is not public API, so it is called only in test runs and only when it exists.
+    static func keepDrawingWhileCovered(_ webView: WKWebView) {
+        let sel = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        guard webView.responds(to: sel) else {
+            fputs("Heresay: this WebKit can't draw a covered window; snapshots may be blank\n", stderr)
+            return
+        }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(webView.method(for: sel), to: Setter.self)(webView, sel, false)
+    }
+
     private func snapshotWhenReady() async {
         guard let path = snapshotPath else { return }
         var state: String?
@@ -507,19 +521,22 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, NSMenuIte
             try? await Task.sleep(for: .milliseconds(100))
         }
         try? await Task.sleep(for: .milliseconds(settleMs)) // let the last frame paint
+        // A hidden page draws no PDF and freezes its fades, so the picture would be blank: fail instead.
+        let hidden = (try? await webView.callAsyncJavaScript("return document.hidden", contentWorld: .page) as? Bool) ?? false
         do {
             let image = try await webView.takeSnapshot(configuration: WKSnapshotConfiguration())
             guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
                   let png = rep.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
             try png.write(to: URL(fileURLWithPath: path))
             print("Heresay: snapshot \(path) \(rep.pixelsWide)x\(rep.pixelsHigh), page state \(state ?? "none")")
+            if hidden { fputs("Heresay: the page was hidden, so the snapshot shows no PDF\n", stderr) }
         } catch {
             fputs("Heresay: snapshot failed: \(error)\n", stderr)
             app?.cleanUpTemp()
             exit(3)
         }
         app?.cleanUpTemp()
-        exit(state == "ready" ? 0 : 1)
+        exit(state == "ready" && !hidden ? 0 : 1)
     }
 }
 

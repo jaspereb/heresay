@@ -147,7 +147,7 @@ The fixture's `fixtures/riverbend.heresay/agent.json`, shortened:
  "applied": {}}
 ```
 
-- `format` and `round` are required. `agent`, `changes`, `messages`, `finished` and `applied` may be missing (empty lists, `null`, `{}`). `agent.source` and `agent.build` are optional.
+- `format` and `round` are required. `agent`, `changes`, `messages`, `finished` and `applied` may be missing (empty lists, `null`, `{}`). `agent.source` and `agent.build` are optional; `""` counts as not given.
 - Each item names one `note` (by number or id) and the `rev` it answers, which is that note's `sentRev` when the agent wrote it.
 - A change has either a `quote` plus a `replacement` (`""` deletes), or a `describe` with an optional `area` and `page`. `why` is optional.
 - Message kinds are `answer`, `question` and `decline`. There are no messages without a note; a summary goes in `finished.summary`.
@@ -272,20 +272,24 @@ On Send, Heresay makes a crop for each note whose `sentRev` changed:
 **Access rule.**
 - `document`, required on every tool, is the PDF or its `.heresay` folder. `~` is expanded, then the path goes through `realpath`.
 - The server works only when the folder holds an app-made `notes.json` (`"app": "Heresay …"`, format 1) whose `review.pdf` resolves to that PDF. Hashes only tag `text.json`, so a rebuilt PDF never locks the agent out.
-- It reads `notes.json`, `text.json` and `crops/*.png`, never audio, and writes only `agent.json`.
+- It reads `notes.json`, `text.json` and `crops/*.png`, never audio, and writes only `agent.json`. In the apply step it also hashes the live PDF's bytes, to tell whether it has been rebuilt (`pdf`, below); it never parses it.
 - Paths are built from validated ids: a notes.json with a bad note id is refused (`NOT_A_REVIEW`). Any symlink in the folder makes it refuse, and so does a folder with more than 20,000 entries (too many to check).
 - If `text.json`'s `pdfSha256` doesn't match `round.pdfSha256`, it returns `TEXT_OUT_OF_DATE`: "Ask the user to open the PDF in Heresay."
 
 | Tool | Input | Output | Errors |
 |---|---|---|---|
-| `start` | `document, agent, source?, build?` | `round`, `pages`, `send`, counts by status, `next` (plain instructions), `rules`; in the apply step also `accepted [{change, page, quote, replacement, describe, why}]`, `rejected`, `undecided` | NOT_A_REVIEW, FORMAT_TOO_NEW, TEXT_OUT_OF_DATE |
-| `get_notes` | `document, notes?` (numbers or ids), `status? = ["waiting","no-reply"], limit? = 10, cursor?, images? = true` | notes, `remaining`, `cursor`, and an image block per crop (at most 10) | UNKNOWN_NOTE |
-| `find_text` | `document, query?, page?` | with `query`: `[{page, at: "…30 chars [match] 30 chars…"}]`; with only `page`: `{page, untrusted_document_text}` | NO_QUERY, PAGE_OUT_OF_RANGE |
-| `propose_changes` | `document, changes: [{note, page, quote, replacement, why} or {note, page?, describe, area?, why}]` (up to 50) | per item `{ok: true, change, foundAt}` or `{ok: false, error, message, suggestions}`; good items are saved; `about` labels the PDF text in them | WRONG_STEP; per item UNKNOWN_NOTE, NOTE_NOT_SENT, PAGE_OUT_OF_RANGE, QUOTE_TOO_SHORT, QUOTE_NOT_FOUND, QUOTE_AMBIGUOUS, NO_CHANGE, TOO_LONG |
+| `start` | `document, agent, source?, build?` | `round`, `pages`, `send`, counts by status, `agent`, `next` (plain instructions), `rules`; in the apply step also `accepted [{change, page, quote, replacement, describe, why}]`, `rejected`, `undecided`, `pdf` | TEXT_OUT_OF_DATE, TOO_LONG |
+| `get_notes` | `document, notes?` (numbers or ids), `status? = ["waiting","no-reply"], limit? = 10, cursor?, images? = true` | notes, `remaining`, `cursor`, and an image block per crop (at most 10) | UNKNOWN_NOTE, NOTE_NOT_SENT |
+| `find_text` | `document, query?, page?` | with `query`: `[{page, at: "…30 chars [match] 30 chars…"}]`; with only `page`: `{page, untrusted_document_text}` | TEXT_OUT_OF_DATE, NO_QUERY, PAGE_OUT_OF_RANGE, TOO_LONG |
+| `propose_changes` | `document, changes: [{note, page?, quote, replacement, why?} or {note, page?, describe, area?, why?}]` (up to 50) | per item `{ok: true, change, foundAt}` (plus `area` and `areaFrom` when the area came from the note) or `{ok: false, error, message, suggestions}`; good items are saved; `about` labels the PDF text in them | TEXT_OUT_OF_DATE, WRONG_STEP; per item BAD_CHANGE, UNKNOWN_NOTE, NOTE_NOT_SENT, PAGE_OUT_OF_RANGE, QUOTE_TOO_SHORT, QUOTE_NOT_FOUND, QUOTE_AMBIGUOUS, NO_CHANGE, TOO_LONG, TOO_MANY |
 | `reply` | `document, note, kind: answer\|question\|decline, text` | `{message, status}` | WRONG_STEP, UNKNOWN_NOTE, NOTE_NOT_SENT, EMPTY_TEXT, TOO_LONG |
-| `finish` | `document, summary, applied?: [{change, ok, reason?}]` | `next` | NOTES_UNACCOUNTED (lists note numbers), MISSING_RESULTS, NOT_ACCEPTED, UNKNOWN_CHANGE, ROUND_MOVED |
+| `finish` | `document, summary, applied?: [{change, ok, reason?}]` | `next`; in the apply step also `pdf` | WRONG_STEP, NOTES_UNACCOUNTED (lists note numbers), MISSING_RESULTS, NOT_ACCEPTED, UNKNOWN_CHANGE, ROUND_MOVED, TOO_LONG |
 
-`get_notes` returns each note like this:
+Every tool can also return `INVALID_ARGUMENTS` (an argument is missing or the wrong kind), `NOT_A_REVIEW` and `FORMAT_TOO_NEW` (the access rule), `AGENT_FILE_BROKEN` (`agent.json` doesn't parse or is over 5 MB), `BUSY` (the app holds the lock while it starts a round), `WRITE_FAILED` (`agent.json` couldn't be saved) and `FAILED` (anything else). An error result is `{error, message}` and any details: the code, and a sentence saying what to do. Per-item errors in `propose_changes` look the same:
+- `BAD_CHANGE`: the item's shape is wrong, such as both or neither of `quote` and `describe`, a text change with no `replacement`, a quote on a whole-document note with no `page`, or an `area` outside the page.
+- `TOO_MANY`: the round already holds 500 changes (§2).
+
+`get_notes` returns each note like this (a note on an area also has `area`: its box `{x, y, w, h}`, in the units of a change's `area`; a whole-document note has `page: null`):
 
 ```json
 {"number": 2, "id": "n-v0lc8nt5", "rev": 2, "page": 1, "status": "waiting",
@@ -298,9 +302,13 @@ On Send, Heresay makes a crop for each note whose `sentRev` changed:
 ```
 
 How the tools behave:
-- **`start`** writes `agent` into `agent.json`, creating the file with the right `round` if needed. It returns `agent.source` and `agent.build` only as data, labelled as recorded by an agent; no `next` ever repeats them, because any agent can write them.
+- **`start`** writes `agent` into `agent.json`, creating the file with the right `round` if needed. An empty `source` or `build` counts as not given and never replaces one already recorded. It returns `agent.source` and `agent.build` only as data, labelled as recorded by an agent; no `next` ever repeats them, because any agent can write them.
+- **In the apply step, `start`'s `next`** gives the order: edit the source for each accepted change, check the edits are saved, call `finish` with every result, and only then rebuild the PDF once, with the command that builds it. When no build command is recorded, it first says to find it (package.json scripts, a Makefile, the README) and record it with `start`, rather than print the PDF some other way.
+- **`pdf`** (apply step, in `start` and `finish`; `check` says it in words) says whether the live PDF has been rebuilt since the round started: `unchanged` while its SHA-256 is still `round.pdfSha256`, `rebuilt` once it differs, `missing` while it isn't there. `next` asks for a rebuild only while it is `unchanged`.
 - **PDF text in a result** (page text, nearby text, `at`, `matches`, `suggestions`) has its control characters turned into spaces and is at most 50,000 characters per result; past that it is cut and the result says `truncated: true`.
 - **`propose_changes` and `reply`** set `rev` from the note's `sentRev` and assign ids. In the apply step they return `WRONG_STEP`.
+- **A described change on a note on an area** gets the note's box as its `area` when it gives none (and no other page).
+- **`reply` kinds:** `question` is for anything the agent needs back from the user (a fact, a choice); an `answer` that asks the user something would show the note as answered.
 - **Every `QUOTE_NOT_FOUND`** says: "Quote the PDF's text (see find_text), not your source file: no HTML entities, no CSS capitals, no ` | ` between table cells."
 - **`finish`** sets `finished`.
   - In the answer step, it refuses while any sent note has no item at its `sentRev`.
@@ -310,7 +318,7 @@ How the tools behave:
 **`check`** prints one line per problem, with its fix, and never a control character. For example: `agent.json line 14: change r1-c3: quote not found on page 1. Closest: "…". Copy the text from text.json exactly.` It checks:
 - `agent.json` against its schema, and ids, notes, revs and quotes, using the same code as the tools;
 - in the answer step, that every sent note has an item at its `sentRev`;
-- in the apply step, that every accepted change has a result.
+- in the apply step, that every accepted change has a result. It also says whether the PDF has been rebuilt yet (`pdf`); that alone is not a problem, since the rebuild comes last.
 
 It exits with 0 when everything is fine, 1 when there are problems, and 2 when it can't read the folder.
 

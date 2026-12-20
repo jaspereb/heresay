@@ -1,4 +1,5 @@
-// `heresay-mcp check <folder or pdf>` (PROTOCOL.md §10): one line per problem in agent.json, each with its fix.
+// `heresay-mcp check <folder or pdf>` (PROTOCOL.md §10): one line per problem in agent.json, each with its fix. In
+// the apply step it also says whether the PDF has been rebuilt yet (not a problem: the rebuild comes last).
 // Exit 0: fine. 1: problems. 2: the folder can't be read.
 import Foundation
 import HeresayCore
@@ -114,15 +115,29 @@ enum Check {
                                              message: "the user didn't accept \(id); remove it from \"applied\" and leave that change alone"))
             }
             if (finished?.send ?? 0) < send.seq {
+                let then = review.pdfState == .rebuilt
+                    ? "the PDF has already been rebuilt, so rebuild it again only if you changed the source after that"
+                    : "then rebuild the PDF once"
                 problems.append(AgentProblem(line: doc.lines["/finished"], item: "",
-                                             message: "when every accepted change has a result, set \"finished\": {\"send\": \(send.seq), \"summary\": \"…\"}, then rebuild the PDF once"))
+                                             message: "when every accepted change has a result, set \"finished\": {\"send\": \(send.seq), \"summary\": \"…\"}; \(then)"))
             }
         }
 
         if problems.isEmpty {
-            let what = send.next == .answer
-                ? "\(snap.changes.count) change\(snap.changes.count == 1 ? "" : "s"), \(snap.messages.count) message\(snap.messages.count == 1 ? "" : "s"); every sent note has a reply."
-                : "every accepted change has a result. Rebuild the PDF once, at the same path."
+            let what: String
+            switch send.next {
+            case .answer:
+                what = "\(snap.changes.count) change\(snap.changes.count == 1 ? "" : "s"), \(snap.messages.count) message\(snap.messages.count == 1 ? "" : "s"); every sent note has a reply."
+            case .apply:
+                switch review.pdfState {
+                case .unchanged:
+                    what = "every accepted change has a result. The PDF hasn't been rebuilt yet: rebuild the PDF once, at the same path, with the command that builds it."
+                case .rebuilt:
+                    what = "every accepted change has a result, and the PDF has been rebuilt. Nothing else to do."
+                case .missing:
+                    what = "every accepted change has a result. The PDF isn't at its path: if a build is running, wait for it, then check the PDF is there."
+                }
+            }
             return Outcome(lines: ["agent.json is fine: \(what)"], code: 0)
         }
         let sorted = problems.enumerated().sorted { a, b in

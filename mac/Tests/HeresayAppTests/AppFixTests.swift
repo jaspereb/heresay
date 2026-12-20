@@ -152,11 +152,13 @@ final class SessionCopy {
     @Test func waitAtMostStopsWaiting() async {
         let start = Date()
         await WebWindowController.waitAtMost(.milliseconds(200)) { try? await Task.sleep(for: .seconds(5)) }
-        #expect(Date().timeIntervalSince(start) < 2)
+        // The work takes 5 s, so ending well before that proves the timeout cut it off. The margin is wide because other
+        // suites share the main actor (2.26 s was seen on a hosted GitHub Mac).
+        #expect(Date().timeIntervalSince(start) < 4)
         var ran = false
         await WebWindowController.waitAtMost(.seconds(5)) { ran = true }
         #expect(ran)
-        #expect(Date().timeIntervalSince(start) < 3)
+        #expect(Date().timeIntervalSince(start) < 4.5)
     }
 }
 

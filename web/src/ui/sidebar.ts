@@ -22,6 +22,8 @@ export interface SidebarCtx {
   waiting: { text: string; nudge: boolean; kind: 'answer' | 'apply' } | null;
   saveLine: string[];
   nextVersion: number;
+  /** The agent has rebuilt the PDF and the next version is waiting to be opened, so Make version is no longer the next step. */
+  versionReady: boolean;
 }
 
 export interface SidebarActions {
@@ -236,7 +238,7 @@ export class Sidebar {
     const empty = state.counts.total === 0;
     const showMake = state.accepted > 0 && !state.readOnly;
     const makingVersion = ctx.waiting?.kind === 'apply';
-    const key = JSON.stringify([notes, replies, canSend, empty, showMake, state.accepted, state.undecided, ctx.waiting, ctx.saveLine, ctx.nextVersion, ctx.demo]);
+    const key = JSON.stringify([notes, replies, canSend, empty, showMake, state.accepted, state.undecided, ctx.waiting, ctx.saveLine, ctx.nextVersion, ctx.demo, ctx.versionReady]);
     if (key === this.footKey) return;
     this.footKey = key;
     // No notes at all: say what Send is for, and what it needs (D11).
@@ -269,7 +271,7 @@ export class Sidebar {
       const w = waitingLine();
       if (w) parts.push(w);
       if (showMake) {
-        const make = h(`button.big-btn.${canSend ? 'secondary' : 'primary'}`, { type: 'button', 'data-testid': 'make-version', onclick: () => this.act.makeVersion() },
+        const make = h(`button.big-btn.${canSend || ctx.versionReady ? 'secondary' : 'primary'}`, { type: 'button', 'data-testid': 'make-version', onclick: () => this.act.makeVersion() },
           h('span.l1', null, makeVersionLabel(ctx.nextVersion)),
           h('span.l2', null, makeVersionSecond(state.accepted, ctx.demo)),
           h('kbd', { 'aria-hidden': 'true' }, '⇧⌘↩'));

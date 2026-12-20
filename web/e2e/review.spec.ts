@@ -139,6 +139,8 @@ test('the whole loop: send, review red ink, reply, make version 2, start round 2
   await expect(page.getByTestId('waiting')).toContainText('Waiting for version 2');
   const banner = page.locator('.notice').filter({ hasText: 'A new version is ready.' });
   await expect(banner).toBeVisible({ timeout: 10_000 });
+  // The banner is now the next step, so Make version stops being the primary button.
+  await expect(page.getByTestId('make-version')).not.toHaveClass(/primary/);
   await banner.getByRole('button', { name: 'Review version 2' }).click();
   await expect(page.getByTestId('doc-sub')).toHaveText(/^Version 2 · /);
   await expect(page.getByTestId('check-list')).toContainText('Changes you accepted: 3 found');

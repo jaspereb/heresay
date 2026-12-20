@@ -368,6 +368,7 @@ export class ReviewApp {
       waiting: this.waiting(s),
       saveLine,
       nextVersion: this.nextVersion(s),
+      versionReady: !!this.incomingSha,
     };
   }
 

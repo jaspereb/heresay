@@ -243,7 +243,7 @@ extension ToolResult {
         #expect(apply["next"]?.string?.contains("riverbend.html") == false)
         #expect(apply["next"]?.string?.contains("npm run pdf") == false)
         #expect(apply["agent"]?["build"]?.string == "npm run pdf")
-        #expect(apply["agent"]?["about"]?.string?.contains("Confirm them with the user") == true)
+        #expect(apply["agent"]?["about"]?.string?.contains("ask the user first") == true)
         #expect(r.call("propose_changes", ["changes": .array([JSON(["note": JSON(1), "describe": JSON("x")])])]).error == "WRONG_STEP")
         #expect(r.call("reply", ["note": JSON(1), "kind": JSON("answer"), "text": JSON("x")]).error == "WRONG_STEP")
         #expect(r.check().code == 1)

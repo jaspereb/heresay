@@ -419,6 +419,7 @@ function buildLicenses(to) {
 <details><summary>Apache License 2.0, full text</summary><pre>${esc(read('LICENSE').trim())}</pre></details>
 <p>The same files: <a href="LICENSE">LICENSE</a> · <a href="NOTICE">NOTICE</a> · <a href="THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES.md</a></p>
 <h2 id="third-party">Third-party notices</h2>
+<p>Heresay for Claude’s review screen also includes the MCP Apps SDK (MIT and Apache-2.0) and Zod (MIT). Their licence texts are in <a href="https://github.com/jaspereb/heresay/blob/main/plugin/THIRD_PARTY_NOTICES.md">plugin/THIRD_PARTY_NOTICES.md</a>.</p>
 ${markdown(notices, 1)}`;
   writeFileSync(join(to, 'index.html'), sitePage({ title: 'Licences · Heresay', description: 'Heresay’s licence and third-party notices.', up: '../', body, main: 'page legal' }));
 }
@@ -493,9 +494,8 @@ function sitePage({ title, description, up, body, main }) {
   <div class="in">
     <a class="brand" href="${up}" aria-label="Heresay home"><img src="${up}assets/icon.svg" alt="" width="30" height="30"><span class="wordmark">heresay</span></a>
     <nav aria-label="Site">
-      <a href="${up}demo/">Demo</a>
-      <a href="${up}install/">Mac</a>
-      <a href="${up}windows/">Windows</a>
+      <a href="${up}#how">How it works</a>
+      <a href="${up}#add">Add to Claude</a>
       <a class="hide-narrow" href="https://github.com/jaspereb/heresay">GitHub</a>
     </nav>
   </div>
@@ -511,7 +511,7 @@ ${body}
       <a href="${up}licenses/">Acknowledgements</a>
       <a href="${up}">Home</a>
     </nav>
-    <p>Not affiliated with Anthropic, OpenAI or Apple. Claude is a trademark of Anthropic, PBC. Mac and macOS are trademarks of Apple Inc.</p>
+    <p>Not affiliated with Anthropic or Apple. Claude is a trademark of Anthropic, PBC. Mac and macOS are trademarks of Apple Inc.</p>
   </div>
 </footer>
 </body>

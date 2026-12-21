@@ -9,7 +9,8 @@ const PAGES = [
   { path: '/windows/', h1: 'Heresay on Windows and Linux' },
   { path: '/licenses/', h1: 'Licences' },
 ];
-const DOWNLOAD = 'https://github.com/jaspereb/heresay/releases/latest/download/Heresay.dmg';
+const ADDRESS = 'https://heresay.heresay-plugin.workers.dev/mcp';
+const SELF_HOST = 'https://github.com/jaspereb/heresay/tree/main/plugin#run-your-own-server';
 
 /** Problems a reader with a screen reader or keyboard would hit. Returns a list of plain descriptions. */
 async function accessibilityProblems(page: Page): Promise<string[]> {
@@ -105,20 +106,48 @@ for (const { path, h1 } of PAGES) {
       const page = await ctx.newPage();
       await page.goto(path);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(h1);
-      await expect(page.getByRole('link', { name: 'Demo', exact: true })).toHaveAttribute('href', /demo\/$/);
+      await expect(page.getByRole('link', { name: 'Add to Claude', exact: true })).toHaveAttribute('href', /#add$/);
+      // The Copy button needs a script, so without one it stays hidden and the address can still be selected.
+      if (path === '/') {
+        await expect(page.locator('#address')).toHaveText(ADDRESS);
+        await expect(page.getByRole('button', { name: 'Copy' })).toBeHidden();
+      }
       await ctx.close();
     });
   });
 }
 
-test('the landing page links to the demo, the download and the install guide', async ({ page }) => {
+test('the landing page offers one way in: add Heresay to Claude', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('link', { name: 'Try the demo' })).toHaveAttribute('href', 'demo/');
-  const downloads = page.getByRole('link', { name: 'Download for Mac' });
-  await expect(downloads.first()).toHaveAttribute('href', DOWNLOAD);
-  // No release information at build time: the page still reads well.
-  await expect(page.locator('#download')).toContainText('The latest version · macOS 15 or later');
-  await expect(page.getByRole('link', { name: /First time\? macOS blocks it once/ })).toHaveAttribute('href', 'install/');
+  await expect(page.getByRole('link', { name: 'Add Heresay to Claude' })).toHaveAttribute('href', '#add');
+  const steps = page.locator('#add ol.how > li');
+  await expect(steps).toHaveCount(3);
+  await expect(steps.nth(0)).toContainText('Add custom connector');
+  await expect(steps.nth(1)).toContainText('Open a Heresay review');
+  await expect(steps.nth(2)).toContainText('Always allow');
+  await expect(page.locator('#address')).toHaveText(ADDRESS);
+  await expect(page.getByRole('link', { name: 'How to run your own server' })).toHaveAttribute('href', SELF_HOST);
+  // None of the older ways in: no download, no browser app, no demo, no other guides.
+  const hrefs = await page.locator('a[href]').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
+  expect(hrefs.filter((h) => /Heresay\.dmg|releases|(^|\/)(app|demo|install|windows)\/|\{\{/.test(h!))).toEqual([]);
+});
+
+test('the Copy button copies Heresay’s address', async ({ page, context }, info) => {
+  const chromium = info.project.name === 'chromium';
+  if (chromium) await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible();
+  // Found by its data attribute, since its label changes when clicked.
+  const copy = page.locator('button[data-copy="address"]');
+  await copy.click();
+  if (chromium) {
+    await expect(copy).toHaveText('Copied');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ADDRESS);
+  } else {
+    // WebKit may refuse the clipboard here; then the address is selected for the reader to copy.
+    await expect(copy).toHaveText(/^(Copied|Press Ctrl\+C or ⌘C)$/);
+  }
+  await expect(copy).toHaveText('Copy', { timeout: 5000 });
 });
 
 test('the install guide has every step, with a picture for each', async ({ page }) => {

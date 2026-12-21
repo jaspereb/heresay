@@ -20,10 +20,11 @@
 <p class="lede">Point at a spot on a PDF and say what should change. Claude answers with edits in red that you accept or reject, right in the chat.</p>
 <h2>Add it to Claude</h2>
 <ol>
-  <li>In Claude, open <b>Settings → Connectors → Add custom connector</b>.</li>
-  <li>Name it <b>Heresay</b> and paste this address: <code id="addr">https://heresay.heresay-plugin.workers.dev/mcp</code></li>
-  <li>In a new chat, ask: <i>“Open a Heresay review.”</i></li>
+  <li>In Claude, go to <b>Customize › Connectors</b>. Select <b>Add</b>, then <b>Add custom connector</b>. Paste this address, name it <b>Heresay</b> if Claude asks, and select <b>Add</b>. There’s no sign-in.<br><code id="addr">https://heresay.heresay-plugin.workers.dev/mcp</code></li>
+  <li>In any chat, type <i>Open a Heresay review</i>. Open your PDF, or try the sample.</li>
+  <li>The first time you comment, Claude asks whether Heresay may send it a message. Choose <b>Always allow</b>.</li>
 </ol>
+<p class="note">On a Claude Team or Enterprise plan, only an Owner can add a connector.</p>
 <p class="note">Your PDF stays in your browser. Claude gets your comments, the words near each one, and any page it asks to read. This server passes them along in memory and keeps nothing.</p>
 <p class="note">Open source: <a href="https://github.com/jaspereb/heresay">github.com/jaspereb/heresay</a>. Test build.</p>
 <script>document.getElementById('addr').textContent = location.origin + '/mcp';</script>

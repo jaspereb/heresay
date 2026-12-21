@@ -11,16 +11,20 @@ Status: test build `3.0.0-test.1`. Checked end to end in Claude on the web (21 D
 
 ## Add it to Claude
 
-1. In Claude, open **Settings → Connectors → Add custom connector**.
-2. Name: `Heresay`. URL: `https://heresay.heresay-plugin.workers.dev/mcp`. Leave the advanced settings empty and add it.
-3. In a new chat, ask: *"Open a Heresay review."* The review screen appears in the chat.
-4. Click **Try the sample**, or **Open a PDF**. Heresay moves into its own pane beside the chat, so it stays in view
-   while Claude answers.
-5. Click a spot, type a comment, press Enter. The first time, Claude asks whether Heresay may send it a message.
-   Choose **Always allow**: after that, each comment goes straight to Claude.
+1. **Add it as a connector.** In Claude, go to **Customize › Connectors**. Select **Add**, then **Add custom
+   connector**. Paste `https://heresay.heresay-plugin.workers.dev/mcp`, name it **Heresay** if Claude asks, and select
+   **Add**. There's no sign-in.
+2. **Start a review.** In any chat, type *Open a Heresay review*. Click **Open PDF** or **Try the sample**. Heresay
+   moves into its own pane beside the chat, so it stays in view while Claude answers.
+3. **Choose Always allow.** Click a spot, type a comment and press Enter. The first time, Claude asks whether Heresay
+   may send it a message. Choose **Always allow**, and each comment goes straight to Claude from then on.
 
-Checked on Claude on the web. Claude's desktop and mobile apps also show plugin screens, but Heresay hasn't been
-checked there yet. On a Team or Enterprise plan, an owner may have to allow custom connectors first.
+On a Claude Team or Enterprise plan, only an Owner can add a connector. The Free plan allows one custom connector.
+These steps follow Claude's guide, [Add a connector that isn't in the directory](https://claude.com/docs/connectors/custom/add-unlisted)
+(checked 21 Dec 2026).
+
+Checked on Claude on the web. Claude's desktop and mobile apps also show connector screens, but Heresay hasn't been
+checked there yet.
 
 ## What Claude gets, and what it doesn't
 
@@ -52,13 +56,15 @@ Claude ──(plugin protocol, /mcp)──▶ Heresay server (Cloudflare Worker)
 You need a free Cloudflare account and Node.js 22 or later.
 
 ```bash
-cd plugin
+git clone https://github.com/jaspereb/heresay
+cd heresay/plugin
 npm ci
 npx wrangler login
 npm run deploy
 ```
 
-Wrangler prints your server's address. Add `<that address>/mcp` to Claude as above. The free Cloudflare plan
+Wrangler prints your server's address. Add `<that address>/mcp` to Claude as above. Opening the address itself in a
+browser shows the same steps with your server's address filled in. The free Cloudflare plan
 allows 100,000 requests a day.
 
 To run it on your own computer for development: `npm run dev`, then use `http://127.0.0.1:8787/mcp`.
@@ -74,6 +80,8 @@ node test/e2e.mjs http://127.0.0.1:8787  # in another
 `test/e2e.mjs` opens the screen in a headless Chrome inside a stand-in chat host (`test/host.html`), plays the part
 of Claude over HTTP, and checks the whole loop: comment sent, edit shown in red, accept, revert, reply, page read,
 and a busy chat. It needs Google Chrome installed.
+
+`node test/site-shots.mjs` retakes the website's pictures of Heresay (`site/assets/claude-*.jpg`) the same way.
 
 ## Versions
 

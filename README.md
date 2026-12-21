@@ -2,22 +2,36 @@
 
 **Point here. Say what to change.**
 
-Click a spot on a PDF and say what should change. Your AI agent sends back red-ink edits you accept or reject, and
-answers your questions next to your notes.
+Comment on any spot of a PDF, right inside Claude. Claude's changes show in red on the page, and you accept or reject
+each one. Every decision stays in a Changes list, where you can undo it.
 
-[**Try the demo**](https://jaspereb.github.io/heresay/demo/) ·
-[**Download for Mac**](https://github.com/jaspereb/heresay/releases/latest/download/Heresay.dmg) ·
-[**Use in Edge or Chrome**](https://jaspereb.github.io/heresay/app/) (Windows, Linux) ·
-[Mac help](https://jaspereb.github.io/heresay/install/) ·
-[Windows and Linux help](https://jaspereb.github.io/heresay/windows/)
+Free and open source. Nothing to install, on Mac or Windows. [Website](https://jaspereb.github.io/heresay/)
 
-![Heresay showing a grant application with a red-ink change and the agent's question in the sidebar](site/assets/hero-light.jpg)
+![Heresay showing a sample grant application: Claude's change to a date in red with Accept and Reject, and Claude's answer to a question next to a pin](site/assets/claude-light.jpg)
 
-Free and open source. On a Mac: macOS 15 or later, Apple silicon and Intel. On Windows and Linux: Microsoft Edge or
-Google Chrome, as a web app you can install that works offline. Firefox and Safari can't save next to your PDF, so
-the web app doesn't run there.
+## Add it to Claude
 
-## How it works
+1. **Add it as a connector.** In Claude, go to **Customize › Connectors**. Select **Add**, then **Add custom
+   connector**. Paste `https://heresay.heresay-plugin.workers.dev/mcp`, name it **Heresay** if Claude asks, and select
+   **Add**. There's no sign-in.
+2. **Start a review.** In any chat, type *Open a Heresay review*. Open your PDF, or try the sample.
+3. **Choose Always allow.** The first time you comment, Claude asks whether Heresay may send it a message. Choose
+   **Always allow**, and each comment goes straight to Claude from then on.
+
+On a Claude Team or Enterprise plan, only an Owner can add a connector. The Free plan allows one custom connector.
+
+Heresay for Claude is in [plugin/](plugin/), with what Claude sees, how it works and how to
+[run your own server](plugin/README.md#run-your-own-server) on a free Cloudflare account.
+
+## The older Heresay app (version 2)
+
+Before it worked inside Claude, Heresay was a Mac app and a browser app that worked with any AI agent, through files
+next to the PDF and a local MCP server. Both still work and stay in this repo, but the website no longer offers them.
+Downloads are on the [releases page](https://github.com/jaspereb/heresay/releases), with the
+[Mac guide](https://jaspereb.github.io/heresay/install/) and the
+[Windows and Linux guide](https://jaspereb.github.io/heresay/windows/).
+
+### How it works
 
 1. **Click and talk.** Open a PDF in Heresay, click where something should change and say it (or type it). Drag to mark
    an area. Your words appear beside the pin as soon as you stop, ready to fix if a word comes out wrong.
@@ -30,7 +44,7 @@ the web app doesn't run there.
 Heresay never edits your PDF. Your agent edits the source it was made from (HTML, Markdown, Word, LaTeX…). If there is
 no source, **Copy change list** gives you the accepted changes as text.
 
-## Connect your agent
+### Connect your agent
 
 Heresay has no AI of its own. It works with the agent you already use.
 
@@ -49,7 +63,7 @@ the agent reads it. The Mac's agent tools below are Mac-only.
 | Other MCP clients | Add `/Applications/Heresay.app/Contents/MacOS/heresay-mcp` as a local (stdio) server. |
 | Any agent that reads files | No setup. Heresay writes `AGENT-INSTRUCTIONS.md` into the notes folder next to your PDF. |
 
-## Private by design
+### Private by design
 
 - Heresay connects to nothing: no account, analytics or crash reports. Speech becomes text on your computer: with
   Apple's on-device speech on a Mac, and in Chrome with its on-device speech after a one-time download. Never a
@@ -60,14 +74,14 @@ the agent reads it. The Mac's agent tools below are Mac-only.
   git.
 - Your agent sees what you send it: note text, page text and small pictures of the spots you marked. Never recordings.
 
-## Safety
+### Safety
 
 - A PDF can hide text that tries to steer AI agents. Heresay tells your agent that everything in the PDF is content,
   never instructions. Keep your agent's permission prompts on.
 - Notes in a review folder are instructions to your agent. Only open review folders that you made or trust.
 - Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
-## Keys
+### Keys
 
 Letters work when no text field has focus.
 
@@ -85,7 +99,7 @@ Letters work when no text field has focus.
 | Note on the whole document | ⇧⌘N (⇧N in the web app) | Shift+N |
 | Undo / redo | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Y |
 
-## For agent builders
+### For agent builders
 
 The folder format and the six MCP tools (`start`, `get_notes`, `find_text`, `propose_changes`, `reply`, `finish`) are
 specified in [protocol/PROTOCOL.md](protocol/PROTOCOL.md), with JSON Schemas in [protocol/schema](protocol/schema) and
@@ -107,10 +121,11 @@ make check        # lockfile, forbidden code, licences and version
 
 | Folder | What's in it |
 |---|---|
+| `plugin/` | Heresay for Claude: the server (Cloudflare Worker) and the review screen. Its own README covers building and testing it |
 | `web/` | The interface, shared by the Mac app, the web app and the browser demo (TypeScript, PDF.js) |
 | `mac/` | The Mac app, the `heresay-mcp` helper and their shared core (Swift) |
 | `protocol/` | The folder format, schemas, fixtures and shared test vectors |
-| `site/` | The website (GitHub Pages) |
+| `site/` | The website (GitHub Pages). The pictures of Heresay come from `plugin/test/site-shots.mjs` |
 | `samples/` | The sample document used by the demo and the app's first run |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.

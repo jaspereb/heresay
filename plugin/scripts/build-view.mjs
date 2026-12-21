@@ -22,7 +22,11 @@ const out = await build({
 });
 const js = out.outputFiles[0].text.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
 const template = await readFile(`${root}src/view/index.html`, 'utf8');
-const html = template.split('/*__HERESAY_SCRIPT__*/').join(js);
+const credits = '<!-- Heresay for Claude. Apache-2.0. Includes PDF.js (Apache-2.0, Mozilla Foundation and contributors), ' +
+  'the MCP Apps SDK (MIT and Apache-2.0) and Zod (MIT, Colin McDonnell). Full licence texts: ' +
+  'https://github.com/jaspereb/heresay/blob/main/plugin/THIRD_PARTY_NOTICES.md -->\n';
+const html = template.split('/*__HERESAY_SCRIPT__*/').join(js).replace('<!doctype html>\n', `<!doctype html>\n${credits}`);
+if (!html.includes(credits)) throw new Error('index.html must start with <!doctype html>');
 await writeFile(`${root}src/server/view-html.generated.ts`,
   `// Made by scripts/build-view.mjs. Don't edit.\nexport const VIEW_HTML = ${JSON.stringify(html)};\n`);
 console.log(`review screen: ${(html.length / 1024).toFixed(0)} KB`);

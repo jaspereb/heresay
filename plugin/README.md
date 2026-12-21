@@ -86,4 +86,5 @@ and a busy chat. It needs Google Chrome installed.
 | typescript | 7.1.2 |
 | @playwright/test | 1.66.0 |
 
-Packages come only from registry.npmjs.org (`plugin/.npmrc`).
+Packages come only from registry.npmjs.org (`plugin/.npmrc`). The licences of the code bundled into the review
+screen are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

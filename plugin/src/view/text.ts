@@ -8,6 +8,7 @@ export interface Item {
   h: number; // font size, PDF units
   eol: boolean;
   family: string; // 'serif' | 'sans-serif' | 'monospace'
+  font?: string; // the PDF's own font, as PDF.js loaded it into the page
 }
 
 export interface PageText {
@@ -112,18 +113,18 @@ export function findAll(page: PageText, find: string): Match[] {
 
 /** The boxes, one per line, that cover display[start, end). */
 /** How wide a piece of text is, in any unit, for the font family given. Set by the screen; even widths if not. */
-let measure: (text: string, family: string) => number = (t) => t.length;
-export function setMeasure(fn: (text: string, family: string) => number): void { measure = fn; }
+let measure: (text: string, family: string, font?: string) => number = (t) => t.length;
+export function setMeasure(fn: (text: string, family: string, font?: string) => number): void { measure = fn; }
 
 /** How far along an item its k-th character starts, from 0 to 1. */
 function along(it: Item, k: number): number {
   if (k <= 0) return 0;
   if (k >= it.str.length) return 1;
-  const all = measure(it.str, it.family);
-  return all > 0 ? measure(it.str.slice(0, k), it.family) / all : k / it.str.length;
+  const all = measure(it.str, it.family, it.font);
+  return all > 0 ? measure(it.str.slice(0, k), it.family, it.font) / all : k / it.str.length;
 }
 
-export function boxesFor(page: PageText, m: Match): { boxes: Box[]; size: number; family: string } {
+export function boxesFor(page: PageText, m: Match): { boxes: Box[]; size: number; family: string; font?: string } {
   const spans = new Map<number, [number, number]>();
   for (let i = m.start; i < m.end; i++) {
     const p = page.map[i];
@@ -132,12 +133,12 @@ export function boxesFor(page: PageText, m: Match): { boxes: Box[]; size: number
     if (!s) spans.set(p.item, [p.idx, p.idx]);
     else { s[0] = Math.min(s[0], p.idx); s[1] = Math.max(s[1], p.idx); }
   }
-  const raw: { box: Box; y: number; h: number; family: string }[] = [];
+  const raw: { box: Box; y: number; h: number; family: string; font?: string }[] = [];
   for (const [i, [a, b]] of spans) {
     const it = page.items[i]!;
     const x0 = it.x + it.w * along(it, a);
     const x1 = it.x + it.w * along(it, b + 1);
-    raw.push({ box: [x0, it.y - it.h * 0.25, x1, it.y + it.h * 0.85], y: it.y, h: it.h, family: it.family });
+    raw.push({ box: [x0, it.y - it.h * 0.25, x1, it.y + it.h * 0.85], y: it.y, h: it.h, family: it.family, font: it.font });
   }
   // Join the pieces that share a line.
   const lines: { box: Box; y: number; h: number }[] = [];
@@ -154,7 +155,7 @@ export function boxesFor(page: PageText, m: Match): { boxes: Box[]; size: number
   const size = raw.length ? raw.reduce((t, r) => t + r.h, 0) / raw.length : 10;
   const families = raw.map((r) => r.family);
   const family = families.sort((p, q) => families.filter((f) => f === q).length - families.filter((f) => f === p).length)[0] ?? 'sans-serif';
-  return { boxes: lines.map((l) => l.box), size, family };
+  return { boxes: lines.map((l) => l.box), size, family, font: raw[0]?.font };
 }
 
 /** The display index nearest to a point on the page (PDF units). */
@@ -178,40 +179,47 @@ export function nearestIndex(page: PageText, x: number, y: number): number {
   return idx >= 0 ? idx : page.map.findIndex((p) => p.item === best);
 }
 
-/** The whole line of text at a display index (the pieces of one line that sit close together). */
-export function lineAt(page: PageText, at: number): string {
-  const p = page.map[at];
-  if (!p || p.item < 0) return '';
-  const it = page.items[p.item]!;
+/** The pieces of text on the line at an item, in the same column, left to right. */
+function lineOf(page: PageText, it: Item): Item[] {
   const same = page.items
     .filter((o) => o.str.trim() && Math.abs(o.y - it.y) < Math.max(o.h, it.h) * 0.5)
     .sort((a, b) => a.x - b.x);
-  // Keep only the run of pieces around the clicked one, so a second column isn't joined on.
-  let i = same.indexOf(it);
-  if (i < 0) return it.str.trim();
+  const i = same.indexOf(it);
+  if (i < 0) return [it];
+  // Keep only the run of pieces around this one, so a second column isn't joined on.
   let a = i;
   while (a > 0 && same[a]!.x - (same[a - 1]!.x + same[a - 1]!.w) < it.h * 2.5) a--;
   let b = i;
   while (b < same.length - 1 && same[b + 1]!.x - (same[b]!.x + same[b]!.w) < it.h * 2.5) b++;
-  return same.slice(a, b + 1).map((o) => o.str).join(' ').replace(/\s+/g, ' ').trim();
+  return same.slice(a, b + 1);
 }
 
-/** The words around a display index: the sentence when it's short, else about `max` characters, cut at whole words. */
-export function contextAround(page: PageText, at: number, max = 320): string {
-  const t = page.display;
-  if (at < 0 || !t) return '';
-  const isEnd = (i: number) => /[.!?]/.test(t[i] ?? '') && (t[i + 1] === ' ' || i + 1 >= t.length);
-  let a = at;
-  while (a > 0 && at - a < max / 2 && !isEnd(a - 1)) a--;
-  let b = at;
-  while (b < t.length && b - a < max && !isEnd(b)) b++;
-  if (b < t.length) b++;
-  const cutStart = a > 0 && !isEnd(a - 1);
-  const cutEnd = b < t.length && !isEnd(b - 1);
-  if (cutStart) { const sp = t.indexOf(' ', a); if (sp > 0 && sp < at) a = sp + 1; }
-  if (cutEnd) { const sp = t.lastIndexOf(' ', b); if (sp > at) b = sp; }
-  let out = t.slice(a, b).trim();
-  if (cutStart) out = '…' + out;
-  if (cutEnd) out += '…';
-  return out;
+const joinLine = (items: Item[]) => items.map((o) => o.str).join(' ').replace(/\s+/g, ' ').trim();
+
+function itemAt(page: PageText, at: number): Item | undefined {
+  const p = page.map[at];
+  return p && p.item >= 0 ? page.items[p.item] : undefined;
+}
+
+/** The whole line of text at a display index. */
+export function lineAt(page: PageText, at: number): string {
+  const it = itemAt(page, at);
+  return it ? joinLine(lineOf(page, it)) : '';
+}
+
+/** The line at a display index with the line above and below it in the same column, top to bottom. */
+export function contextAround(page: PageText, at: number): string {
+  const it = itemAt(page, at);
+  if (!it) return '';
+  const line = lineOf(page, it);
+  const left = Math.min(...line.map((o) => o.x));
+  const right = Math.max(...line.map((o) => o.x + o.w));
+  const reach = it.h * 3.2;
+  // Other lines close above or below that overlap this line's column.
+  const near = page.items.filter((o) => o.str.trim() && Math.abs(o.y - it.y) >= it.h * 0.5 && Math.abs(o.y - it.y) <= reach
+    && o.x < right + it.h && o.x + o.w > left - it.h);
+  const above = near.filter((o) => o.y > it.y).sort((p, q) => p.y - q.y)[0];
+  const below = near.filter((o) => o.y < it.y).sort((p, q) => q.y - p.y)[0];
+  const lines = [above && lineOf(page, above), line, below && lineOf(page, below)].filter((l): l is Item[] => !!l);
+  return lines.map(joinLine).filter(Boolean).join(' ');
 }

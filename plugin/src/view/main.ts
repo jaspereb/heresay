@@ -16,9 +16,11 @@ const VERSION = '3.0.0-test.1';
 
 // Letter widths from a font like the PDF's, so an edit's box starts and ends on the right letters.
 const measureCtx = document.createElement('canvas').getContext('2d');
-setMeasure((text, family) => {
+setMeasure((text, family, font) => {
   if (!measureCtx) return text.length;
-  measureCtx.font = `100px ${family === 'serif' ? 'Georgia, serif' : family === 'monospace' ? 'Menlo, monospace' : 'Helvetica, Arial, sans-serif'}`;
+  // The PDF's own font once PDF.js has loaded it for drawing; until then a near match.
+  const own = font && /^[\w-]+$/.test(font) ? `"${font}", ` : '';
+  measureCtx.font = `100px ${own}${family === 'serif' ? 'Georgia, serif' : family === 'monospace' ? 'Menlo, monospace' : 'Helvetica, Arial, sans-serif'}`;
   return measureCtx.measureText(text).width;
 });
 
@@ -29,7 +31,7 @@ interface Comment { id: string; page: number; x: number; y: number; text: string
 type EditStatus = 'proposed' | 'accepted' | 'rejected' | 'reverted' | 'replaced';
 interface Edit {
   id: string; commentId?: string; page: number; find: string; replace: string; why?: string;
-  original: string; start: number; end: number; boxes: Box[]; size: number; family: string;
+  original: string; start: number; end: number; boxes: Box[]; size: number; family: string; font?: string;
   status: EditStatus; replacedBy?: string;
 }
 interface PageView { n: number; el: HTMLDivElement; canvas: HTMLCanvasElement; layer: HTMLDivElement; scale: number; height: number; text: PageText; rendered: boolean; pdfH: number }
@@ -90,7 +92,7 @@ app.ontoolresult = (p) => {
   if (typeof sc?.title === 'string') state.title = sc.title.slice(0, 120);
   if (typeof sc?.reviewId === 'string' && /^[A-Za-z0-9_-]{22,64}$/.test(sc.reviewId)) void startReview(sc.reviewId);
 };
-app.onhostcontextchanged = (ctx) => applyHostContext(ctx);
+app.onhostcontextchanged = () => applyHostContext(app.getHostContext()); // the merged context, not just what changed
 app.onteardown = async () => { await saveNow(); relay.close(); return {}; };
 
 function applyHostContext(ctx: ReturnType<App['getHostContext']>): void {
@@ -291,7 +293,7 @@ function proposeEdits(p: Record<string, unknown>): { lines: string[]; allFailed:
     const edit: Edit = {
       id: `e${state.nextEdit++}`, commentId: comment?.id, page, find, replace, why,
       original: pv.text.display.slice(match.start, match.end), start: match.start, end: match.end,
-      boxes: geo.boxes, size: geo.size, family: geo.family, status: 'proposed',
+      boxes: geo.boxes, size: geo.size, family: geo.family, font: geo.font, status: 'proposed',
     };
     state.edits.push(edit);
     shown++;
@@ -366,7 +368,18 @@ async function openPdf(bytes: Uint8Array, name: string, restoring = false): Prom
   renderAllOverlays();
   renderComments();
   renderChanges();
-  if (!restoring) save();
+  if (!restoring) { save(); void preferBigView(); }
+}
+
+/** In the chat, new turns push an inline screen up and out of sight. Once a PDF is open, ask the chat to give
+ *  Heresay its own pane (full screen), where it stays put while the assistant answers. */
+async function preferBigView(): Promise<void> {
+  const ctx = app.getHostContext();
+  if (!ctx || ctx.displayMode === 'fullscreen' || !(ctx.availableDisplayModes ?? []).includes('fullscreen')) return;
+  try {
+    const r = await app.requestDisplayMode({ mode: 'fullscreen' });
+    document.documentElement.classList.toggle('fullscreen', r.mode === 'fullscreen');
+  } catch { /* the chat said no: stay inline */ }
 }
 
 async function layoutPages(): Promise<void> {
@@ -388,7 +401,8 @@ async function layoutPages(): Promise<void> {
       const [a, b, , d, e, f] = it.transform as number[];
       const h = Math.hypot(a!, b!) || Math.abs(d!) || it.height || 10;
       const fam = styles[it.fontName]?.fontFamily ?? 'sans-serif';
-      items.push({ str: it.str, x: e!, y: f!, w: it.width, h, eol: it.hasEOL, family: /serif/i.test(fam) && !/sans/i.test(fam) ? 'serif' : /mono/i.test(fam) ? 'monospace' : 'sans-serif' });
+      items.push({ str: it.str, x: e!, y: f!, w: it.width, h, eol: it.hasEOL, font: it.fontName,
+        family: /serif/i.test(fam) && !/sans/i.test(fam) ? 'serif' : /mono/i.test(fam) ? 'monospace' : 'sans-serif' });
     }
     const box = el('div', 'page');
     box.style.width = `${vp.width}px`;
@@ -619,7 +633,10 @@ function renderOverlay(pv: PageView): void {
       Object.assign(a.style, {
         left: `${first.left}px`, top: `${first.top}px`, minWidth: `${Math.max(right - first.left, 20)}px`,
         maxWidth: `${pv.el.clientWidth - first.left - 4}px`, fontSize: `${e.size * pv.scale * 0.92}px`,
-        lineHeight: `${first.height}px`, fontFamily: e.family === 'serif' ? 'Georgia, "Times New Roman", serif' : e.family === 'monospace' ? 'ui-monospace, Menlo, monospace' : 'Helvetica, Arial, sans-serif',
+        lineHeight: `${first.height}px`,
+        // The PDF's own font where it has the letters (PDF.js loaded it to draw the page), else a near match.
+        fontFamily: (e.font && /^[\w-]+$/.test(e.font) ? `"${e.font}", ` : '') +
+          (e.family === 'serif' ? 'Georgia, "Times New Roman", serif' : e.family === 'monospace' ? 'ui-monospace, Menlo, monospace' : 'Helvetica, Arial, sans-serif'),
       });
       a.onclick = (ev) => { ev.stopPropagation(); showChanges(true); flash(e.id); };
       pv.layer.append(a);
@@ -637,7 +654,10 @@ function renderOverlay(pv: PageView): void {
     const first = boxPx(pv, e.boxes[0]!);
     const card = el('div', 'card');
     card.dataset.e = e.id;
-    card.style.left = `${Math.max(4, Math.min(first.left, pv.el.clientWidth - 320))}px`;
+    const cardW = Math.min(300, Math.max(200, pv.el.clientWidth * 0.6));
+    card.style.width = `${cardW}px`;
+    card.style.left = `${Math.max(4, Math.min(first.left, pv.el.clientWidth - cardW - 4))}px`;
+    if (pv.scale < 1.1) card.classList.add('small');
     card.style.top = `${last.top + last.height + 4}px`;
     const neu = el('div', 'new', e.replace || '(delete)');
     if (!e.replace) neu.classList.add('del');

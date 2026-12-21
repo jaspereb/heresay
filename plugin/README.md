@@ -7,17 +7,20 @@ in the Changes list, where you can revert it.
 
 Nothing to install and no copy and paste: you add one web address to Claude, once.
 
-Status: test build `3.0.0-test.1`, checked with a stand-in chat host. Being checked in Claude.
+Status: test build `3.0.0-test.1`. Checked end to end in Claude on the web (21 Dec 2026) and with a stand-in chat host.
 
 ## Add it to Claude
 
 1. In Claude, open **Settings → Connectors → Add custom connector**.
 2. Name: `Heresay`. URL: `https://heresay.heresay-plugin.workers.dev/mcp`. Leave the advanced settings empty and add it.
 3. In a new chat, ask: *"Open a Heresay review."* The review screen appears in the chat.
-4. Click **Try the sample**, or **Open a PDF**. Click a spot, type a comment, press Enter.
+4. Click **Try the sample**, or **Open a PDF**. Heresay moves into its own pane beside the chat, so it stays in view
+   while Claude answers.
+5. Click a spot, type a comment, press Enter. The first time, Claude asks whether Heresay may send it a message.
+   Choose **Always allow**: after that, each comment goes straight to Claude.
 
-Claude on the web, the desktop app and the mobile app all show the screen. On a Team or Enterprise plan, an owner may
-have to allow custom connectors first.
+Checked on Claude on the web. Claude's desktop and mobile apps also show plugin screens, but Heresay hasn't been
+checked there yet. On a Team or Enterprise plan, an owner may have to allow custom connectors first.
 
 ## What Claude gets, and what it doesn't
 

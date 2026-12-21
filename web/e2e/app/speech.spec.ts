@@ -52,11 +52,12 @@ test('the speech pack: Download, downloading, ready, then the waiting take gets 
   const n = notices(page).locator('.notice').filter({ hasText: 'Speech needs a one-time download from your browser. Type for now, or download it.' });
   await expect(n).toBeVisible();
   await recordNote(page);
-  // Waiting for the pack is not a failure (SPEC-2 §4.10.4): the take says Transcribing…, and the note can be typed.
+  // Waiting for the pack is not a failure: until the download starts, the take says its words come after it, or to
+  // type them; the status says "Not sent", not the same words again.
   const failed = page.getByTestId('speech-failed');
-  await expect(page.locator('.sb-list .row').first()).toContainText('Transcribing…');
+  await expect(page.getByTestId('note-text')).toHaveAttribute('placeholder', 'Words appear after the speech download. Or type what you said.');
+  await expect(page.locator('.sb-list .row').first().getByTestId('status')).toHaveText('Not sent');
   await expect(failed).toHaveCount(0);
-  await expect(page.getByTestId('note-text')).toHaveAttribute('placeholder', 'Transcribing…');
   await n.getByRole('button', { name: 'Download' }).click();
   await expect(notices(page)).toContainText('Downloading speech… You can keep typing.');
   await expect(page.locator('.toast').filter({ hasText: 'Speech is ready.' })).toBeVisible();

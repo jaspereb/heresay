@@ -425,13 +425,14 @@ It replaces running `heresay-mcp check`. Only the browser app writes it, and onl
 
 ```json
 {"format": 1, "app": "Heresay 2.0.0",
- "agentSha256": "3f0c9d…e9a1",
+ "agentSha256": "3f0c9d…e9a1", "agentStamp": "7",
  "round": 1, "send": 2, "step": "answer",
  "ok": false,
  "lines": ["agent.json line 14: change r1-c3: quote not found on page 1. Closest: \"…\". Copy the text from text.json exactly."]}
 ```
 
 - `agentSha256`: the lowercase hex SHA-256 of the exact bytes of `agent.json` that were checked; `null` when there's no `agent.json`. Agents don't always write a file in one go, so the app can read half a file; the hash lets an agent act only on a report about its own latest write.
+- `agentStamp`: the `"stamp"` of that same `agent.json`, or `null`. An agent may not be allowed to run a hash command, so it sets a new stamp at each write and waits for this to equal it. `agent.json`'s top-level `"stamp"` is optional and read only by the browser app: a string of 1 to 64 characters, none of them a control, format, line or paragraph separator character. Anything else there (another type, too long, such characters), a file that isn't JSON, or one over 5 MB gives `null`; it is never an error and never changes `ok` or `lines`. The Mac app and `heresay-mcp` ignore it, as they ignore any key they don't know.
 - `round`: `round.n`. `send`: `send.seq`, or 0 before the first Send. `step`: `send.next`, or `null` before the first Send.
 - `ok`: `true` exactly when `heresay-mcp check` would exit 0 for the same files.
 - `lines`: exactly the lines `heresay-mcp check` would print for the same files, in the same order (§10). At most 1,000; past that, the last line is `…and <n> more.`
@@ -444,9 +445,9 @@ The browser app puts this in place of the template's check paragraph (§11), exa
 
 ```
 After every write, check your work. While this review is open in Heresay, Heresay checks `agent.json` within a few seconds of each change and writes the result to `check.json` in this folder:
-- `agentSha256` is the SHA-256 of the `agent.json` it checked. Compare it with your file's: `sha256sum agent.json`, or in PowerShell `(Get-FileHash agent.json).Hash.ToLower()`.
-- If they match and `ok` is false, fix everything in `lines` and write again. If they match and `ok` is true, this write is done.
-- If they don't match, wait 2 seconds and read `check.json` again. After 10 seconds without a match, Heresay isn't open: check your work against this file yourself, and tell the user to open the PDF in Heresay to see your replies.
+- Each time you write `agent.json`, set its top-level `"stamp"` to a new value, different from the one already there: for example `"1"`, then `"2"`, and so on.
+- Then read `check.json` until its `agentStamp` equals the stamp you just wrote. If `ok` is false, fix everything in `lines` and write again. If `ok` is true, this write is done.
+- If `agentStamp` doesn't show your stamp within about 10 seconds, Heresay is probably closed: check your work against this file yourself, and tell the user to open the PDF in Heresay to see your replies.
 - Write `agent.json` as UTF-8 (in PowerShell, `Set-Content -Encoding utf8`). Never write `check.json`. Ignore files ending in `.crswap`: they are the browser's writes in progress.
 ```
 

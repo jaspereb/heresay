@@ -1,10 +1,11 @@
 // check.json (ARCH-2 §8, PROTOCOL.md §13.2): what `heresay-mcp check` would print about the review, written into the
 // folder while it's open, so an agent with no Heresay tools can check its own work. agentSha256 ties the report to
-// the exact bytes of agent.json it checked.
+// the exact bytes of agent.json it checked; agentStamp echoes that file's "stamp", which an agent can compare with
+// Read alone (a hash needs a shell command, which an agent may not be allowed to run).
 import type { NotesFile, TextFile } from '../../protocol/types.ts';
 import { LIMITS } from '../../protocol/types.ts';
 import { CHECK_DEBOUNCE_MS, CHECK_FILE, MAX_PDF_BYTES } from './names.ts';
-import { checkReport, finish, type CheckOutcome, type PdfState } from '../../core/check.ts';
+import { checkReport, finish, utf8Body, type CheckOutcome, type PdfState } from '../../core/check.ts';
 import { decodeNotesLenient, decodeTextLenient } from '../../core/validate.ts';
 import type { FsDir } from './contracts.ts';
 import { ProtocolError, kindOf, readBytes, sameStamp, sha256, stampOf, writeText, type Stamp } from './fsutil.ts';
@@ -14,6 +15,7 @@ export interface CheckFile {
   format: 1;
   app: string;
   agentSha256: string | null;
+  agentStamp: string | null;
   round: number;
   send: number;
   step: 'answer' | 'apply' | null;
@@ -26,6 +28,23 @@ const MAX_AGENT_HASH_BYTES = 64 * 1024 * 1024;
 const TOO_LARGE = "agent.json is larger than 5 MB. Remove what you don't need from it.";
 const NOT_REGULAR = 'agent.json is not a regular file. Remove it and call start again.';
 const MIN_GAP_MS = 1000;
+
+/** agent.json's optional "stamp" (PROTOCOL.md §13.2): 1 to 64 characters, none of them a control, format, line or
+ *  paragraph separator character, or half a surrogate pair. */
+export const AGENT_STAMP = /^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]{1,64}$/u;
+
+/** The "stamp" in these agent.json bytes, or null: no file, not UTF-8 JSON, over 5 MB, or no valid stamp. Never an
+ *  error: the stamp only tells the agent which write a report is about. */
+export function agentStampOf(bytes: Uint8Array | null): string | null {
+  if (!bytes || bytes.length > LIMITS.jsonBytes) return null;
+  const body = utf8Body(bytes);
+  if (!body) return null;
+  let v: unknown;
+  try { v = JSON.parse(new TextDecoder().decode(body)); } catch { return null; }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const stamp = (v as { stamp?: unknown }).stamp;
+  return typeof stamp === 'string' && AGENT_STAMP.test(stamp) ? stamp : null;
+}
 
 /** What the check reads: the folder as it is now, and the live PDF. */
 export interface CheckSource {
@@ -70,6 +89,7 @@ export async function buildCheck(src: CheckSource, appName: string, pdfCache: Pd
   }
 
   let agentSha256: string | null = null;
+  let agentStamp: string | null = null;
   let outcome: CheckOutcome;
   const kind = await kindOf(folder, 'agent.json').catch(() => 'missing' as const);
   if (kind === 'directory') {
@@ -83,7 +103,10 @@ export async function buildCheck(src: CheckSource, appName: string, pdfCache: Pd
       if (!(e instanceof ProtocolError && e.code === 'E_TOO_LARGE')) throw e;
       tooLarge = true;
     }
-    if (bytes) agentSha256 = await sha256(bytes);
+    if (bytes) {
+      agentSha256 = await sha256(bytes);
+      agentStamp = agentStampOf(bytes);
+    }
     if (tooLarge) {
       outcome = finish([TOO_LARGE], 1);
     } else {
@@ -94,7 +117,7 @@ export async function buildCheck(src: CheckSource, appName: string, pdfCache: Pd
     }
   }
   return {
-    format: 1, app: appName, agentSha256, round: notes.round.n, send: notes.send?.seq ?? 0,
+    format: 1, app: appName, agentSha256, agentStamp, round: notes.round.n, send: notes.send?.seq ?? 0,
     step: notes.send?.next ?? null, ok: outcome.code === 0, lines: outcome.lines,
   };
 }

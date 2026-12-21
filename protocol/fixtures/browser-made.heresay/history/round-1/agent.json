@@ -1,6 +1,7 @@
 {
   "format": 1,
   "round": 1,
+  "stamp": "3",
   "agent": {
     "name": "Claude Code",
     "source": "v1.html",

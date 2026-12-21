@@ -181,8 +181,11 @@ try {
     await idle(`note ${n.number}`);
     return n;
   }
+  // As AGENT-INSTRUCTIONS.md asks: a new "stamp" at each write, which check.json echoes.
+  let stamps = 0;
   const writeAgent = async (doc) => {
-    writeFileSync(join(folder, 'agent.json'), JSON.stringify(doc, null, 2) + '\n');
+    const { format, round, ...rest } = doc;
+    writeFileSync(join(folder, 'agent.json'), JSON.stringify({ format, round, stamp: String(++stamps), ...rest }, null, 2) + '\n');
     await store.reloadAgent();
   };
 
@@ -253,6 +256,8 @@ try {
       text: 'Which hours should it say? The source file doesn\u2019t give any.' }] });
   await sleep(1500); // the host's poll sees agent.json and writes check.json for it
   await host.settled();
+  const check = JSON.parse(readFileSync(join(folder, 'check.json'), 'utf8'));
+  if (check.agentStamp !== String(stamps) || !check.ok) throw new Error(`check.json isn't about the last write: ${JSON.stringify(check)}`);
   store.destroy();
   host.dispose();
 

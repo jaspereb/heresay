@@ -1,1 +1,1 @@
-{"format":1,"app":"Heresay 2.0.0","agentSha256":"35732a065a35a221d3dbf924e78ae96b4c7756a5a805fd7b2547d6bd96836c6f","round":2,"send":4,"step":"answer","ok":true,"lines":["agent.json is fine: 1 change, 1 message; every sent note has a reply."]}
+{"format":1,"app":"Heresay 2.0.0","agentSha256":"2f51eb0c899b09d0c85cb2cf78c5c343a37bca9ec0dc6f087b2ab7d764071dcb","agentStamp":"4","round":2,"send":4,"step":"answer","ok":true,"lines":["agent.json is fine: 1 change, 1 message; every sent note has a reply."]}

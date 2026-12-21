@@ -475,4 +475,21 @@ test('make next version, then round 2: carried notes move to their text and the 
   s.destroy();
 });
 
+test('round 2: accepted changes with no quote are listed to check by eye, in this window only', async () => {
+  const files = fixtureFiles();
+  const n = JSON.parse(files.notes) as NotesFile;
+  n.decisions['r1-c2'] = { verdict: 'accepted' };
+  const { h, s } = await fresh({ ...files, notes: JSON.stringify(n) });
+  assert.equal(s.state.checkByEye.length, 0);
+  await s.makeNextVersion();
+  await s.startNextRound({ ...doc, sha256: 'a'.repeat(64) });
+  assert.deepEqual(s.state.checkByEye.map(c => [c.change, c.page]), [['r1-c2', 2]]);
+  assert.match(s.state.checkByEye[0]!.describe, /^Add a row "Public liability insurance/);
+  // notes.json's Check list keeps to quote changes (PROTOCOL.md §7).
+  const n2 = JSON.parse(h.startRoundArgs!.notes) as NotesFile;
+  assert.deepEqual(n2.check.map(c => c.change), ['r1-c1']);
+  assert.deepEqual(validate(notesSchema, n2), []);
+  s.destroy();
+});
+
 test.after(async () => { await doc.close(); });

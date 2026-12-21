@@ -9,9 +9,9 @@ export const MAC_CHECK_PARAGRAPH = "After every write, run this and fix everythi
 /** The browser app's check paragraph (PROTOCOL.md §13.3), exactly. */
 export const BROWSER_CHECK_PARAGRAPH = [
   'After every write, check your work. While this review is open in Heresay, Heresay checks `agent.json` within a few seconds of each change and writes the result to `check.json` in this folder:',
-  '- `agentSha256` is the SHA-256 of the `agent.json` it checked. Compare it with your file\'s: `sha256sum agent.json`, or in PowerShell `(Get-FileHash agent.json).Hash.ToLower()`.',
-  '- If they match and `ok` is false, fix everything in `lines` and write again. If they match and `ok` is true, this write is done.',
-  '- If they don\'t match, wait 2 seconds and read `check.json` again. After 10 seconds without a match, Heresay isn\'t open: check your work against this file yourself, and tell the user to open the PDF in Heresay to see your replies.',
+  '- Each time you write `agent.json`, set its top-level `"stamp"` to a new value, different from the one already there: for example `"1"`, then `"2"`, and so on.',
+  '- Then read `check.json` until its `agentStamp` equals the stamp you just wrote. If `ok` is false, fix everything in `lines` and write again. If `ok` is true, this write is done.',
+  '- If `agentStamp` doesn\'t show your stamp within about 10 seconds, Heresay is probably closed: check your work against this file yourself, and tell the user to open the PDF in Heresay to see your replies.',
   '- Write `agent.json` as UTF-8 (in PowerShell, `Set-Content -Encoding utf8`). Never write `check.json`. Ignore files ending in `.crswap`: they are the browser\'s writes in progress.',
 ].join('\n');
 

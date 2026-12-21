@@ -27,6 +27,8 @@ export interface StubConfig {
   speech?: SpeechStatus;
   /** installSpeech(): 'ready' or 'unavailable' after 'downloading'. */
   speechInstall?: 'ready' | 'unavailable';
+  /** How long installSpeech() stays 'downloading'. Default 300 ms. */
+  speechInstallMs?: number;
   /** The words a recording gives; null: none (a failed transcript). */
   transcript?: string | null;
   /** After a take, emit speech 'unavailable' with reason 'no-words'. */
@@ -151,7 +153,7 @@ export function createStubBrowserHost(cfg: StubConfig = {}): Host {
       note('installSpeech');
       speech = 'downloading';
       emit('speech', { status: 'downloading' });
-      setTimeout(() => { speech = cfg.speechInstall ?? 'ready'; emit('speech', { status: speech }); }, 300);
+      setTimeout(() => { speech = cfg.speechInstall ?? 'ready'; emit('speech', { status: speech }); }, cfg.speechInstallMs ?? 300);
     },
   };
 

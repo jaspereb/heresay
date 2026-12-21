@@ -48,9 +48,9 @@ test('first open: pick the PDF, allow its folder, and the review opens with chec
   assert.equal(s.fallbackFolder, false);
   assert.equal(s.sync, null);
   const check = (await checkJson(r))!;
-  assert.deepEqual(Object.keys(check), ['format', 'app', 'agentSha256', 'round', 'send', 'step', 'ok', 'lines']);
+  assert.deepEqual(Object.keys(check), ['format', 'app', 'agentSha256', 'agentStamp', 'round', 'send', 'step', 'ok', 'lines']);
   const notes = JSON.parse((await r.host.read('notes'))!);
-  assert.deepEqual(check, { format: 1, app: 'Heresay 2.0.0-test', agentSha256: null, round: 1, send: 0, step: null, ok: true,
+  assert.deepEqual(check, { format: 1, app: 'Heresay 2.0.0-test', agentSha256: null, agentStamp: null, round: 1, send: 0, step: null, ok: true,
     lines: checkReport(notes, null, null, 'unchanged').lines });
   assert.deepEqual(check.lines, ["Nothing to do yet: the user hasn't sent any notes."]);
 });

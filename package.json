@@ -1,6 +1,6 @@
 {
   "name": "heresay",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Click a spot on a PDF and say what should change. Your AI agent sends back red-ink edits you accept or reject.",
   "license": "Apache-2.0",

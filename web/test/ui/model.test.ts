@@ -127,7 +127,10 @@ test('SPEC copy builders', () => {
   assert.match(waitingForVersion(2), /version 2/);
   assert.match(waitingLine(5), /5 notes/);
   assert.match(repliedToast('Claude Code', 2, 1, 0, 0), /^Claude Code replied/);
-  assert.match(checkSummary(3, 0), /3 found/);
+  assert.equal(checkSummary(3, 0), 'Changes you accepted: 3 found');
+  assert.equal(checkSummary(2, 1), 'Changes you accepted: 2 found · 1 not found');
+  assert.equal(checkSummary(2, 0, 1), 'Changes you accepted: 2 found · 1 to check by eye');
+  assert.equal(checkSummary(0, 0, 2), 'Changes you accepted: 2 to check by eye');
   assert.equal(pageHeader(2, 3), 'Page 2 · 3 notes');
   assert.equal(reviewCounts(5, 12), '5 to review · 12 done');
   // "version" everywhere the user reads it (D8); none for nothing (D11); one change, one note (D9).

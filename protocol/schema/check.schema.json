@@ -5,7 +5,7 @@
   "description": "Written only by the Heresay browser app, while a review is open: its check of agent.json, in place of running heresay-mcp check. See protocol/PROTOCOL.md §13.2. Agents read it and never write it. Unknown keys are refused when the app writes this file; readers ignore them.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["format", "app", "agentSha256", "round", "send", "step", "ok", "lines"],
+  "required": ["format", "app", "agentSha256", "agentStamp", "round", "send", "step", "ok", "lines"],
   "properties": {
     "format": { "const": 1 },
     "app": { "type": "string", "pattern": "^Heresay [0-9A-Za-z.+-]+$", "maxLength": 64 },
@@ -13,6 +13,13 @@
       "$comment": "SHA-256 of the exact bytes of agent.json that were checked, lowercase hex; null when there is no agent.json.",
       "type": ["string", "null"],
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "agentStamp": {
+      "$comment": "The \"stamp\" of the agent.json that was checked (see agent.schema.json); null when there is none, it isn't valid, or there is no agent.json.",
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}]+$"
     },
     "round": { "type": "integer", "minimum": 1 },
     "send": { "$comment": "notes.json send.seq; 0 before the first Send.", "type": "integer", "minimum": 0 },

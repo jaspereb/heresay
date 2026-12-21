@@ -48,9 +48,11 @@ test('record, Send, the agent replies, accept, Make next version, then version 2
   await expect.poll(async () => (await notesFile(page)).send?.seq).toBe(1);
 
   // The agent replies by writing agent.json; the host's poll picks it up.
+  // A quote change, and a described one (nothing to search for in version 2).
+  const box = { id: 'r1-c2', note: 1, rev: 1, page: 1, describe: 'Shade the stats boxes light green.', area: { x: 0.1, y: 0.6, w: 0.8, h: 0.1 } };
   await write(page, `${NOTES_DIR}/agent.json`, agentFile({
-    changes: [{ id: 'r1-c1', note: 1, rev: 1, page: 1, quote: 'Construction starts on 12 March 2027', replacement: 'Construction starts on 14 March 2027', why: 'You said the 14th.' }],
-    finished: { send: 1, summary: '1 change' },
+    changes: [{ id: 'r1-c1', note: 1, rev: 1, page: 1, quote: 'Construction starts on 12 March 2027', replacement: 'Construction starts on 14 March 2027', why: 'You said the 14th.' }, box],
+    finished: { send: 1, summary: '2 changes' },
   }));
   await expect(page.locator('.toast').filter({ hasText: 'Test agent replied' })).toBeVisible({ timeout: 10_000 });
   await page.locator('body').focus();
@@ -67,12 +69,17 @@ test('record, Send, the agent replies, accept, Make next version, then version 2
   // The agent rebuilds the PDF and reports what it applied: Heresay offers version 2.
   await page.evaluate(async ([p, data]) => { await window.__test.write(p, Uint8Array.from(atob(data), (c) => c.charCodeAt(0))); }, [PDF_PATH, V2] as const);
   await write(page, `${NOTES_DIR}/agent.json`, agentFile({
-    changes: [{ id: 'r1-c1', note: 1, rev: 1, page: 1, quote: 'Construction starts on 12 March 2027', replacement: 'Construction starts on 14 March 2027' }],
-    finished: { send: 2, summary: '1 change' }, applied: { 'r1-c1': { ok: true } },
+    changes: [{ id: 'r1-c1', note: 1, rev: 1, page: 1, quote: 'Construction starts on 12 March 2027', replacement: 'Construction starts on 14 March 2027' }, box],
+    finished: { send: 2, summary: '2 changes' }, applied: { 'r1-c1': { ok: true }, 'r1-c2': { ok: true } },
   }));
   await expect(page.getByTestId('notices').getByText('Version 2 is ready.')).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: 'Review version 2' }).click();
   await expect(page.getByTestId('doc-sub')).toContainText('Version 2', { timeout: 10_000 });
+  // The Check list counts the described change too, as one to check by eye.
+  const check = page.getByTestId('check-list');
+  await expect(check.locator('.check-head')).toHaveText('Changes you accepted: 1 found · 1 to check by eye');
+  await check.locator('.check-head').click();
+  await expect(check.getByTestId('check-by-eye')).toHaveText(/^Page 1: Shade the stats boxes light green\.\s*No text to look for: check it by eye$/);
   await expect.poll(() => list(page, `${NOTES_DIR}/history`)).toEqual(expect.arrayContaining([expect.stringMatching(/^round-1\/notes\.json$/)]));
   expect((await notesFile(page)).round.n).toBe(2);
   expect(w.errors).toEqual([]);

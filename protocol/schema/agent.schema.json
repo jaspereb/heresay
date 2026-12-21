@@ -8,6 +8,13 @@
   "properties": {
     "format": { "const": 1 },
     "round": { "type": "integer", "minimum": 1 },
+    "stamp": {
+      "$comment": "Optional, read only by the browser app (PROTOCOL.md §13.2): a new value at each write, echoed as check.json's agentStamp. A stamp that breaks these rules is treated as absent, never as an error. The Mac app and heresay-mcp ignore it.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}]+$"
+    },
     "agent": {
       "type": "object",
       "required": ["name"],

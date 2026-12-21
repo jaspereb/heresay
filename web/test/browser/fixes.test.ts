@@ -6,6 +6,9 @@ import { BrowserFolder } from '../../src/host/browser/folder.ts';
 import { Backups } from '../../src/host/browser/backup.ts';
 import { PollCore } from '../../src/host/browser/poll.ts';
 import { memoryHandleStore } from '../../src/host/browser/handles.ts';
+import { agentStampOf, type CheckFile } from '../../src/host/browser/checker.ts';
+import { readJson } from '../lib/repo.ts';
+import { validate, type Schema } from '../lib/schema-lite.ts';
 import type { FsDir, FsEntry, FsFile } from '../../src/host/browser/contracts.ts';
 import { memoryRoot, MemDir } from '../fsa-shim/memory.ts';
 import {
@@ -355,6 +358,53 @@ test('SECURITY 2: backups hold only the protocol\'s own files, and a file over t
   assert.deepEqual(files, ['.backup.json', '.gitignore', 'AGENT-INSTRUCTIONS.md', 'agent.json', 'audio/n-aaaaaaaa-1.webm', 'history/round-1/document.pdf', 'notes.json']);
   assert.equal(logs.length, 1);
   assert.match(logs[0]!, /audio\/n-bbbbbbbb-1\.m4a/);
+});
+
+// ---------------------------------------------------------------- E2E-2 §1: agent.json's stamp, echoed in check.json
+
+test('E2E-2 1: agentStampOf takes a valid "stamp" and treats anything else as none', () => {
+  const enc = (v: unknown) => new TextEncoder().encode(typeof v === 'string' ? v : JSON.stringify(v));
+  const base = { format: 1, round: 1 };
+  assert.equal(agentStampOf(enc({ ...base, stamp: '1' })), '1');
+  assert.equal(agentStampOf(enc({ ...base, stamp: '2026-12-21 10:00 · run 2' })), '2026-12-21 10:00 · run 2');
+  assert.equal(agentStampOf(enc({ ...base, stamp: '🌱'.repeat(64) })), '🌱'.repeat(64), '64 characters, not 64 code units');
+  assert.equal(agentStampOf(new Uint8Array([0xef, 0xbb, 0xbf, ...enc({ ...base, stamp: 'b' })])), 'b', 'after a byte order mark');
+  for (const stamp of [undefined, null, 7, true, ['1'], { v: 1 }, '', 'x'.repeat(65), '1\n2', 'a\tb', 'x\u0085', 'bi\u202Edi',
+    'l\u2028p', '\ud835']) {
+    assert.equal(agentStampOf(enc({ ...base, stamp })), null, JSON.stringify(stamp));
+  }
+  assert.equal(agentStampOf(enc('{"format": 1, "stamp": "3",}')), null, 'not JSON');
+  assert.equal(agentStampOf(enc('["stamp"]')), null);
+  assert.equal(agentStampOf(enc('{"agent": {"stamp": "nested"}}')), null, 'top level only');
+  assert.equal(agentStampOf(new Uint8Array([0xff, 0xfe, 0x7b, 0x00, 0x7d, 0x00])), null, 'UTF-16');
+  assert.equal(agentStampOf(null), null);
+  const big = JSON.stringify({ ...base, stamp: 'big', pad: 'x'.repeat(5 * 1024 * 1024) });
+  assert.equal(agentStampOf(enc(big)), null, 'over 5 MB');
+});
+
+test('E2E-2 1: check.json echoes the stamp of the agent.json it checked, and validates against its schema', async (t) => {
+  const r = rig();
+  t.after(() => r.host.dispose());
+  await openReview(r, await putPdf(r.project, 'grants/review.pdf'));
+  const read = async () => JSON.parse((await readAt(r.project, 'grants/review.heresay/check.json'))!) as CheckFile;
+  const checkSchema = readJson<Schema>('protocol/schema/check.schema.json');
+  const agentSchema = readJson<Schema>('protocol/schema/agent.schema.json');
+  assert.equal((await read()).agentStamp, null, 'no agent.json');
+  assert.deepEqual(validate(checkSchema, await read()), []);
+
+  const agent = { format: 1, round: 1, stamp: '1', agent: { name: 'A' }, changes: [], messages: [] };
+  assert.deepEqual(validate(agentSchema, agent), []);
+  await writeAt(r.project, 'grants/review.heresay/agent.json', JSON.stringify(agent));
+  const c1 = await until(async () => { const c = await read(); return c.agentStamp === '1' ? c : null; }, 4000, 'stamp 1');
+  assert.equal(c1.agentSha256, await sha256(JSON.stringify(agent)));
+  assert.deepEqual(validate(checkSchema, c1), []);
+
+  await writeAt(r.project, 'grants/review.heresay/agent.json', JSON.stringify({ ...agent, stamp: 2 }));
+  const c2 = await until(async () => { const c = await read(); return c.agentSha256 !== c1.agentSha256 ? c : null; }, 4000, 'the next check');
+  assert.equal(c2.agentStamp, null, 'a stamp that is not a string is no stamp');
+  assert.deepEqual([c2.ok, c2.lines], [c1.ok, c1.lines], 'and changes nothing else');
+  assert.deepEqual(validate(checkSchema, c2), []);
+  assert.notDeepEqual(validate(checkSchema, { ...c2, agentStamp: 'x'.repeat(65) }), [], 'the schema stays strict');
 });
 
 void ({} as FsEntry);

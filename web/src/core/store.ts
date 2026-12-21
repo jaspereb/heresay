@@ -46,6 +46,15 @@ export type SaveState =
   | { state: 'failed'; message: string; noteNumber: number | null };
 
 /** One change from the agent, as the UI shows it. */
+/** An accepted change with no quote to find in the new version (`describe`): the Check list asks to check it by eye. */
+export interface ByEyeItem {
+  change: ChangeId;
+  /** null: a change to the whole document. */
+  page: number | null;
+  /** The agent's words: untrusted, show as text only. */
+  describe: string;
+}
+
 export interface ChangeView {
   id: ChangeId;
   /** Exactly as the agent wrote it. Text is untrusted: show it with textContent only. */
@@ -148,6 +157,10 @@ export interface StoreState {
   badItems: BadItem[];
   /** The Check list (round 2 on). */
   check: CheckItem[];
+  /** The changes accepted last round that have no quote to look for (`describe`, e.g. a box note's): the Check list
+   *  says to check them by eye. Known only in the window that started this round (notes.json's check list holds
+   *  quote changes only, PROTOCOL.md §7), so empty after a reload. */
+  checkByEye: ByEyeItem[];
   save: SaveState;
   canUndo: boolean;
   canRedo: boolean;
@@ -357,6 +370,7 @@ class ReviewStore implements Store {
   #asked = new Set<string>();
   #recovered = 0;
   #recoveredNote: number | null = null;
+  #checkByEye: ByEyeItem[] = [];
 
   constructor(o: OpenStoreOptions) {
     this.#host = o.host;
@@ -688,6 +702,7 @@ class ReviewStore implements Store {
       agentError: this.#agentError,
       badItems: idx.bad.map(b => ({ ...b })),
       check: N.check.map(c => ({ ...c })),
+      checkByEye: this.#checkByEye.map(c => ({ ...c })),
       save: this.#save,
       canUndo: this.#undo.canUndo,
       canRedo: this.#undo.canRedo,
@@ -1292,6 +1307,8 @@ class ReviewStore implements Store {
     const waiting = this.transcribing();
     if (waiting.notes + waiting.replies > 0) throw new Error(`E_TRANSCRIBING: ${waiting.notes} notes and ${waiting.replies} replies are still being transcribed`);
     await this.flush();
+    const byEye: ByEyeItem[] = this.state.changes.filter(c => c.verdict === 'accepted' && c.kind === 'describe')
+      .map(c => ({ change: c.id, page: c.page, describe: 'describe' in c.change ? c.change.describe : '' }));
     const newText = await incoming.textFile(incoming.sha256);
     const prepared = await prepareRound({
       notes: this.#notes, agent: this.#agent, oldText: this.#text, oldDoc: this.#withItems(this.#doc), newDoc: incoming,
@@ -1301,6 +1318,7 @@ class ReviewStore implements Store {
     this.#session = session;
     this.#doc = incoming;
     this.#notes = prepared.notes;
+    this.#checkByEye = byEye;
     this.#text = prepared.text;
     this.#agent = null;
     this.#agentError = null;

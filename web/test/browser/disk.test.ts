@@ -47,7 +47,8 @@ test('check.json names each new agent.json within 1.5 s, on a real disk', async 
 
 // ---------------------------------------------------------------- the same lines as heresay-mcp check
 
-interface Case { name: string; edit?: (folder: string, pdf: string) => void }
+/** `stamp`: the agentStamp check.json must carry (left out: not checked). */
+interface Case { name: string; edit?: (folder: string, pdf: string) => void; stamp?: string | null }
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
 const put = (p: string, v: unknown) => writeFileSync(p, typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 const editAgent = (f: (a: Record<string, unknown>) => void) => (folder: string) => {
@@ -99,6 +100,15 @@ const CASES: Case[] = [
     editAgent(a => { a.applied = { 'r1-c1': { ok: false, reason: 'The source has no such line.' }, 'r1-c9': { ok: true } }; })(f);
     rmSync(pdf);
   } },
+  // agent.json's "stamp" is the browser's alone (PROTOCOL.md §13.2): heresay-mcp ignores it, so the lines don't change.
+  { name: 'a stamp', edit: editAgent(a => { a.stamp = '7'; }), stamp: '7' },
+  { name: 'a stamp beside a mistake', edit: editAgent(a => { a.stamp = '2026-12-21T10:00:00Z'; a.messages = []; }),
+    stamp: '2026-12-21T10:00:00Z' },
+  { name: 'a stamp that is a number', edit: editAgent(a => { a.stamp = 7; }), stamp: null },
+  { name: 'a stamp with a line break', edit: editAgent(a => { a.stamp = '1\n2'; }), stamp: null },
+  { name: 'a stamp of 65 characters', edit: editAgent(a => { a.stamp = 'x'.repeat(65); }), stamp: null },
+  { name: 'an empty stamp', edit: editAgent(a => { a.stamp = ''; }), stamp: null },
+  { name: 'a stamp in a broken file', edit: (f) => put(join(f, 'agent.json'), '{"format": 1, "round": 1, "stamp": "3",}'), stamp: null },
 ];
 
 /** Every fixture folder in protocol/fixtures that has a PDF beside it. */
@@ -134,7 +144,7 @@ async function browserCheck(folder: string, pdf: string): Promise<CheckFile | nu
 test('check.json says exactly what heresay-mcp check says, for every fixture and every made-up case', { skip: !haveHelper && 'needs dist/Heresay.app on a Mac' }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'heresay-cross-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const runs: { name: string; folder: string; pdf: string }[] = [];
+  const runs: { name: string; folder: string; pdf: string; stamp?: string | null }[] = [];
   for (const f of fixtures()) runs.push({ name: `fixture ${f.folder.split('/').pop()}`, folder: f.folder, pdf: f.pdf });
   const base = fixtures().find(f => f.folder.endsWith('riverbend.heresay'))!;
   CASES.forEach((c, i) => {
@@ -143,7 +153,7 @@ test('check.json says exactly what heresay-mcp check says, for every fixture and
     cpSync(base.folder, folder, { recursive: true });
     cpSync(base.pdf, join(root, 'riverbend.pdf'));
     c.edit?.(folder, join(root, 'riverbend.pdf'));
-    runs.push({ name: c.name, folder, pdf: join(root, 'riverbend.pdf') });
+    runs.push({ name: c.name, folder, pdf: join(root, 'riverbend.pdf'), stamp: c.stamp });
   });
   const failures: string[] = [];
   for (const run of runs) {
@@ -151,6 +161,7 @@ test('check.json says exactly what heresay-mcp check says, for every fixture and
     const browser = await browserCheck(run.folder, run.pdf);
     assert.ok(browser, `${run.name}: no check`);
     const same = mac.code === (browser.ok ? 0 : 1) && JSON.stringify(mac.lines) === JSON.stringify(browser.lines);
+    if (run.stamp !== undefined && browser.agentStamp !== run.stamp) failures.push(`${run.name}: agentStamp ${browser.agentStamp}`);
     if (!same) failures.push(`${run.name}\n  heresay-mcp (${mac.code}): ${JSON.stringify(mac.lines)}\n  check.json (ok ${browser.ok}): ${JSON.stringify(browser.lines)}`);
   }
   assert.equal(runs.length >= CASES.length + 1, true);

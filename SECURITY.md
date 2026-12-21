@@ -12,6 +12,7 @@ Please report security problems privately, through GitHub's
 
 - The Mac app (`Heresay.app`), including its web view, the `heresay://` scheme and the bridge between them.
 - The MCP server (`heresay-mcp`).
+- The web app for Edge and Chrome (`/app/` on the website), including its service worker and offline copy.
 - The browser demo and the website.
 - The build and release pipeline (GitHub Actions, the published downloads and their checksums).
 
@@ -23,7 +24,22 @@ Only the latest release is supported.
 - The app has no networking code. The web view can only load files from inside the app.
 - The MCP server can only read a review folder and write that folder's `agent.json`. It can't run commands, fetch URLs
   or delete files.
-- Recordings and transcripts stay on your Mac, in the review folder. Speech is turned into text on the device.
+- Recordings and transcripts stay on your computer, in the review folder. Speech is turned into text on the device,
+  never by a speech service.
+- The web app loads only its own files, under a strict Content Security Policy, and has no code that sends data
+  anywhere. Its offline copy checks each file against a list of hashes built into the app.
+- The web app asks only for folders you choose, and only when you click. It writes only inside the PDF's
+  `<name>.heresay` folder, and refuses to write through links that lead outside it.
+
+## The web app's address
+
+The web app runs at https://jaspereb.github.io/heresay/app/. Browsers treat `jaspereb.github.io` as one site, shared
+with the author's other GitHub Pages sites, some of which load scripts from other companies. Folder access you give
+Heresay belongs to that site, so script on those pages could in principle use it. Heresay's own pages load no outside
+code, use a strict Content Security Policy, and keep folder access only in the browser's storage under Heresay's own
+names. You can take access back at any time in your browser's site settings for `jaspereb.github.io`; clearing that
+site's data also removes Heresay's recent list and backups. Files Heresay writes from the browser take the folder's
+normal permissions: the browser can't make them private to you.
 
 Keep your agent's own permission prompts switched on: Heresay can't control what your agent does with what you send it.
 

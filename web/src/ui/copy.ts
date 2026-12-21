@@ -72,6 +72,8 @@ export const COPY = {
   checkPosition: 'Check position',
   addANote: 'Add a note',
   notFoundInVersion: (n: number) => `Not found in version ${n}`,
+  /** A Check list item with no quote to look for. */
+  checkByEye: 'No text to look for: check it by eye',
 
   // §5 first run
   hintMac: 'Click where something should change and say it. Drag to mark an area.',
@@ -187,8 +189,11 @@ export function stillTranscribingBeforeVersion(notes: number, replies: number): 
   return `${what} still being transcribed. Try again when the words arrive.`;
 }
 
-export function checkSummary(found: number, missing: number): string {
-  return `Changes you accepted: ${found} found${missing ? ` · ${missing} not found` : ''}`;
+/** The Check list's title. `byEye`: accepted changes with no quote to look for (a box note's, say). */
+export function checkSummary(found: number, missing: number, byEye = 0): string {
+  const parts = [...(found || missing || !byEye ? [`${found} found`] : []), ...(missing ? [`${missing} not found`] : []),
+    ...(byEye ? [`${byEye} to check by eye`] : [])];
+  return `Changes you accepted: ${parts.join(' · ')}`;
 }
 
 export function missingChangeNote(quote: string, replacement: string): string {
@@ -316,6 +321,9 @@ export const BROWSER = {
     const name = device?.replace(/^(Default|Communications)\s+-\s+/i, '').trim();
     return name ? `Not hearing anything. Check the microphone "${name}".` : 'Not hearing anything. Check your microphone.';
   },
+  /** A take recorded before the speech download, until the user starts it (§4.10.4 has no words for this). */
+  wordsAfterDownload: 'Words appear after the speech download. Or type what you said.',
+  replyAfterDownload: 'Words appear after the speech download.',
   /** The recording pill's hint, with this computer's key names. */
   saveCancel: (mac: boolean) => [mac ? '↩ Save' : 'Enter Save', mac ? 'esc Cancel' : 'Esc Cancel', 'or click the next spot'] as const,
 

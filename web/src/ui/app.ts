@@ -434,7 +434,7 @@ export class ReviewApp {
       canRecord: this.host.caps.record && !this.micUnavailable,
       demo: this.host.kind === 'demo',
       browser: this.browser,
-      speechPending: this.browser && (this.hello.speech === 'needs-download' || this.hello.speech === 'downloading'),
+      speechWait: !this.browser ? null : this.hello.speech === 'needs-download' ? 'download' : this.hello.speech === 'downloading' ? 'downloading' : null,
       canPlay: (v: NoteView) => (this.host.caps.record ? !!v.note.audio : this.canReadAloud && !!v.note.transcript.text.trim()),
       agentName: this.agentName(s),
       waiting: this.waiting(s),

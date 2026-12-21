@@ -290,23 +290,47 @@ test.describe('recording and speech', () => {
   });
 
   test('the speech pack: Download, downloading, ready, then the waiting notes get words', async ({ page }) => {
-    await openReview(page, { speech: 'needs-download', transcript: null });
+    await openReview(page, { speech: 'needs-download', transcript: null, speechInstallMs: 1500 });
     const n = page.locator('.notice').filter({ hasText: 'Speech needs a one-time download from your browser. Type for now, or download it.' });
     await expect(n).toBeVisible();
     expect(await calls(page, 'installSpeech')).toEqual([]);
-    // A take before the pack arrives waits for it (SPEC-2 §4.10.4): Transcribing…, not the failure line.
+    // A take before the pack arrives waits for it, not the failure line. Until the download starts the note says so,
+    // and invites typing (the user may never download); the status doesn't say it again.
     await clickPage(page, 0.3, 0.45);
     await expect(page.locator('.rec-pill')).toBeVisible();
     await page.waitForTimeout(200);
     await page.keyboard.press('Enter');
-    await expect(page.getByTestId('note-text')).toHaveAttribute('placeholder', 'Transcribing…');
+    const after = 'Words appear after the speech download. Or type what you said.';
+    const take = page.locator('.sb-list .row').filter({ has: page.getByRole('button', { name: /^Note 4, / }) });
+    await expect(page.getByTestId('note-text')).toHaveAttribute('placeholder', after);
+    await expect(take.getByTestId('status')).toHaveText('Not sent');
     await expect(page.getByTestId('speech-failed')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(take.locator('.row-text')).toHaveText(after);
+    expect((await take.innerText()).split('Words appear after').length - 1).toBe(1);
+    expect(await take.innerText()).not.toContain('Transcribing…');
     await page.evaluate(() => { if (window.stubConfig) window.stubConfig.transcript = 'Words after the download.'; });
     await n.getByRole('button', { name: 'Download' }).click();
     await expect(page.locator('.notice').filter({ hasText: 'Downloading speech… You can keep typing.' })).toBeVisible();
+    // While it downloads: Transcribing… (SPEC-2 §4.10.4), once.
+    await expect(take.locator('.row-text')).toHaveText('Transcribing…');
+    await expect(take.getByTestId('status')).toHaveText('Not sent');
     await expect(page.locator('.toast').filter({ hasText: 'Speech is ready.' })).toBeVisible();
     await expect(page.locator('.sb-list')).toContainText('Words after the download.');
     await expect(page.getByTestId('speech-failed')).toHaveCount(0);
+  });
+
+  test('a download that ends with no speech: the waiting take invites typing', async ({ page }) => {
+    await openReview(page, { speech: 'needs-download', transcript: null, speechInstall: 'unavailable' });
+    await clickPage(page, 0.3, 0.45);
+    await expect(page.locator('.rec-pill')).toBeVisible();
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('note-text')).toHaveAttribute('placeholder', 'Words appear after the speech download. Or type what you said.');
+    await page.locator('.notice').getByRole('button', { name: 'Download' }).click();
+    await expect(page.getByTestId('speech-failed')).toContainText("Couldn't turn this recording into text. Type what you said.");
+    await expect(page.getByTestId('note-text')).toHaveAttribute('placeholder', 'Type what should change');
+    await expect(page.locator('.sb-list')).not.toContainText('Words appear after');
   });
 
   test('no on-device speech, and speech that gives no words', async ({ page }) => {

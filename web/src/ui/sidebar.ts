@@ -1,7 +1,7 @@
 // The sidebar (SPEC §4.4): header with counts and Accept all / Reject all, "+ Note on the whole document", the notes
 // grouped under sticky page headers, the selected row opened in place (text, ▶, thread, changes, reply field), the
 // round-2 Check list, and the footer with the two hand-off buttons and the save line.
-import type { ChangeView, NoteView, StoreState, ThreadItem } from '../core/store.ts';
+import type { ByEyeItem, ChangeView, NoteView, StoreState, ThreadItem } from '../core/store.ts';
 import type { CheckItem, Verdict } from '../protocol/types.ts';
 import { formatDuration, h, untrusted, plural } from './dom.ts';
 import { icon, pauseIcon, playIcon } from './icons.ts';
@@ -20,9 +20,10 @@ export interface SidebarCtx {
   demo: boolean;
   /** The browser app: its own words for a recording that gave no text (SPEC-2 §5.9). */
   browser: boolean;
-  /** The browser's speech pack is still to download, or downloading: a take that got no words is waiting for it, and
-   *  shows "Transcribing…" rather than failed (SPEC-2 §4.10.4). */
-  speechPending: boolean;
+  /** The browser's speech pack is still to download ('download') or downloading: a take that got no words is waiting
+   *  for it, not failed. While it downloads the note says "Transcribing…" (SPEC-2 §4.10.4); before that, that its words
+   *  come after the download, or to type them. null: nothing to wait for (and always on the Mac and in the demo). */
+  speechWait: 'download' | 'downloading' | null;
   canPlay: (v: NoteView) => boolean;
   agentName: string | null;
   waiting: { text: string; nudge: boolean; kind: 'answer' | 'apply' } | null;
@@ -171,7 +172,7 @@ export class Sidebar {
 
   private renderList(state: StoreState, ctx: SidebarCtx): void {
     const want: HTMLElement[] = [];
-    if (state.check.length) want.push(this.checkList(state.check, state.round));
+    if (state.check.length || state.checkByEye.length) want.push(this.checkList(state.check, state.checkByEye, state.round));
     if (!state.notes.length) {
       this.emptyEl ??= this.buildEmpty(ctx);
       want.push(this.emptyEl);
@@ -214,12 +215,12 @@ export class Sidebar {
       h('ol', null, steps.map((s, i) => h('li', null, h('span.n', { 'aria-hidden': 'true' }, String(i + 1)), h('span', null, s)))));
   }
 
-  private checkList(items: CheckItem[], round: number): HTMLElement {
+  private checkList(items: CheckItem[], byEye: ByEyeItem[], round: number): HTMLElement {
     const found = items.filter((c) => c.found).length;
     const missing = items.length - found;
     const head = h('button.check-head', { type: 'button', 'aria-expanded': String(this.checkOpen) },
       missing ? icon('alert') : h('span.ok', null, icon('check')),
-      h('span', null, checkSummary(found, missing)), h('span', { style: 'flex:1' }), icon(this.checkOpen ? 'chevronUp' : 'chevronDown', 'sm'));
+      h('span', null, checkSummary(found, missing, byEye.length)), h('span', { style: 'flex:1' }), icon(this.checkOpen ? 'chevronUp' : 'chevronDown', 'sm'));
     head.addEventListener('click', () => { this.checkOpen = !this.checkOpen; if (this.lastState) this.renderListAgain(); });
     const el = h('div.check', { 'data-testid': 'check-list' }, head);
     if (this.checkOpen || missing) {
@@ -233,6 +234,12 @@ export class Sidebar {
             h('button.btn.small', { type: 'button', onclick: () => this.act.addCheckNote(c.change) }, COPY.addANote));
         list.append(h('div.check-item', null, what, st));
       }
+      // Changes with no quote: nothing to search for, so the user looks.
+      for (const c of this.checkOpen ? byEye : []) {
+        list.append(h('div.check-item', { 'data-testid': 'check-by-eye' },
+          h('div.what', null, c.page ? `Page ${c.page}: ` : '', untrusted(c.describe)),
+          h('div.state', null, icon('info', 'xs'), COPY.checkByEye)));
+      }
       el.append(list);
     }
     this.checkEl?.remove();
@@ -243,7 +250,7 @@ export class Sidebar {
   private renderListAgain(): void {
     if (!this.lastState) return;
     const old = this.checkEl;
-    const fresh = this.checkList(this.lastState.check, this.lastState.round);
+    const fresh = this.checkList(this.lastState.check, this.lastState.checkByEye, this.lastState.round);
     if (old?.isConnected) old.replaceWith(fresh); else this.list.prepend(fresh);
     fresh.querySelector<HTMLElement>('.check-head')?.focus();
   }
@@ -357,15 +364,15 @@ class Row {
     if (badge) this.num.append(h(`span.badge.${badge.tone}`, null, badge.text));
     // two lines of text
     const t = v.note.transcript.text.trim();
-    const forWords = awaitsWords(v, ctx);
     // Placed for recording, but the recorder hasn't started (the microphone primer is up): nothing is recording yet.
     const unstarted = notStarted(v, ctx);
+    const coming = unstarted ? null : wordsComing(v, ctx);
     this.text.className = `row-text${t ? '' : ' placeholder'}`;
-    this.text.textContent = t || (isRec ? COPY.recording : unstarted ? COPY.notePlaceholder : (v.note.transcript.state === 'pending' || forWords) && v.note.audio ? COPY.transcribing : v.note.audio?.silent ? COPY.didntHear : COPY.notePlaceholder);
-    // status word and ▶ length
+    this.text.textContent = t || (isRec ? COPY.recording : coming ?? (!unstarted && v.note.audio?.silent ? COPY.didntHear : COPY.notePlaceholder));
+    // status word and ▶ length. In the browser app the words line says what the words are doing, so the status doesn't
+    // say it again: the note is just "Not sent".
     const word = isRec && ctx.recording!.startedAt === null ? { text: COPY.waitingForMic, tone: 'grey' as const }
-      : unstarted ? { text: COPY.status.draft, tone: 'blue' as const }
-      : forWords && v.status === 'draft' && !v.recording ? { text: COPY.transcribing, tone: 'grey' as const }
+      : unstarted || (ctx.browser && coming && !t && v.status === 'draft' && !v.recording) ? { text: COPY.status.draft, tone: 'blue' as const }
       : statusWord(v, Date.now(), isRec ? ctx.recording!.startedAt : null);
     const metaParts: (HTMLElement | string)[] = [h(`span.st.${word.tone}`, { 'data-testid': 'status' }, h('i'), word.text)];
     if (v.note.anchorStale) metaParts.push(h('span.st.amber', null, COPY.checkPosition));
@@ -414,7 +421,7 @@ class Row {
     this.textarea!.setAttribute('aria-label', `Note ${v.number} text`);
     const recNow = ctx.recording?.noteId === v.id;
     this.textarea!.placeholder = recNow ? 'Words appear when you stop.' : notStarted(v, ctx) ? COPY.notePlaceholder
-      : (v.note.transcript.state === 'pending' || awaitsWords(v, ctx)) && v.note.audio ? COPY.transcribing : COPY.notePlaceholder;
+      : wordsComing(v, ctx) ?? COPY.notePlaceholder;
     requestAnimationFrame(() => { if (this.textarea) autosize(this.textarea); });
 
     const isRec = ctx.recording?.noteId === v.id;
@@ -467,7 +474,7 @@ class Row {
       this.warns!.replaceChildren(...w);
     }
 
-    const tKey = JSON.stringify([v.thread.map(threadKey), v.note.earlier, ctx.selection.changeId, ctx.agentName, v.note.sentRev, state.round, ctx.playing, ctx.speechPending]);
+    const tKey = JSON.stringify([v.thread.map(threadKey), v.note.earlier, ctx.selection.changeId, ctx.agentName, v.note.sentRev, state.round, ctx.playing, ctx.speechWait]);
     if (tKey !== this.keys.thread) {
       this.keys.thread = tKey;
       this.thread!.replaceChildren(...this.buildThread(v, state, ctx));
@@ -536,8 +543,10 @@ class Row {
           who.append(h('span', { style: 'margin-left:auto;color:var(--blue-text);font-weight:500' }, COPY.status.draft));
           who.append(h('button.icon-btn', { type: 'button', 'aria-label': 'Remove reply', style: 'width:22px;height:22px', onclick: () => this.act.removeReply(v.id, t.reply.id) }, icon('x', 'xs')));
         }
-        const pending = t.reply.state === 'pending' || (ctx.speechPending && t.reply.state === 'failed' && !!t.reply.audio);
-        out.push(h('div.msg', { 'data-kind': 'reply' }, who, h('div.body', null, pending && !t.reply.text ? COPY.transcribing : t.reply.text)));
+        const waits = ctx.speechWait !== null && t.reply.state === 'failed' && !!t.reply.audio;
+        const pending = t.reply.state === 'pending' || waits;
+        out.push(h('div.msg', { 'data-kind': 'reply' }, who, h('div.body', null, pending && !t.reply.text
+          ? (waits && ctx.speechWait === 'download' ? BROWSER.replyAfterDownload : COPY.transcribing) : t.reply.text)));
       } else if (t.kind === 'change') {
         out.push(this.changeEl(t.change, ctx));
       } else {
@@ -626,8 +635,16 @@ function autosize(t: HTMLTextAreaElement): void {
 
 /** A take that got no words because the browser's speech pack hasn't arrived: it gets them when it does. */
 function awaitsWords(v: NoteView, ctx: SidebarCtx): boolean {
-  return ctx.speechPending && v.note.transcript.state === 'failed' && !v.note.transcript.edited && !v.note.transcript.text.trim()
+  return ctx.speechWait !== null && v.note.transcript.state === 'failed' && !v.note.transcript.edited && !v.note.transcript.text.trim()
     && !!v.note.audio && !v.note.audio.silent;
+}
+
+/** What the words line says while a take's words are on their way, or null: "Transcribing…", or, before the speech
+ *  download has started, that they come after it (the user may never start it, so it also invites typing). */
+function wordsComing(v: NoteView, ctx: SidebarCtx): string | null {
+  if (!v.note.audio) return null;
+  if (awaitsWords(v, ctx)) return ctx.speechWait === 'download' ? BROWSER.wordsAfterDownload : COPY.transcribing;
+  return v.note.transcript.state === 'pending' ? COPY.transcribing : null;
 }
 
 /** A note placed for recording whose take hasn't started: the microphone primer is still up. */

@@ -23,6 +23,17 @@ hit "networking code in mac/Sources" \
 hit "Process outside mac/Sources/Heresay/Connect" \
   "$(grep -rnE '\bProcess\(' mac/Sources | grep -v '^mac/Sources/Heresay/Connect/' || true)"
 
+# 2b. The browser app (2.0) holds access to the user's folders, so web/src talks to nothing but its own site, hears
+# speech only through host/browser/speech.ts (on this computer, never the cloud), and carries no test hook.
+hit "a network API in web/src" \
+  "$(grep -rnE '\b(sendBeacon|WebSocket|EventSource|RTCPeerConnection|importScripts)\b' web/src || true)"
+hit "a fetch from another site in web/src" \
+  "$(grep -rnE 'fetch\([[:space:]]*.?(https?:)?//' web/src || true)"
+hit "speech recognition outside web/src/host/browser/speech.ts" \
+  "$(grep -rnE '\b(webkit)?SpeechRecognition\b' web/src | grep -v '^web/src/host/browser/speech\.ts:' || true)"
+hit "a test hook outside web/src/entry-browser-test.ts" \
+  "$(grep -rnE '\b__(test|fsa)\b|\bShim[A-Za-z]*Handle\b' web/src | grep -v '^web/src/entry-browser-test\.ts:' || true)"
+
 # 3. Strings that must not be in any file in the repo (committed or about to be).
 FILES=()
 while IFS= read -r -d '' f; do [ -f "$f" ] && FILES+=("$f"); done < <(git ls-files -z --cached --others --exclude-standard)

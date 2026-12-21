@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jaspereb.github.io/heresay/schema/check.schema.json",
+  "title": "Heresay check.json (format 1)",
+  "description": "Written only by the Heresay browser app, while a review is open: its check of agent.json, in place of running heresay-mcp check. See protocol/PROTOCOL.md §13.2. Agents read it and never write it. Unknown keys are refused when the app writes this file; readers ignore them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "app", "agentSha256", "round", "send", "step", "ok", "lines"],
+  "properties": {
+    "format": { "const": 1 },
+    "app": { "type": "string", "pattern": "^Heresay [0-9A-Za-z.+-]+$", "maxLength": 64 },
+    "agentSha256": {
+      "$comment": "SHA-256 of the exact bytes of agent.json that were checked, lowercase hex; null when there is no agent.json.",
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "round": { "type": "integer", "minimum": 1 },
+    "send": { "$comment": "notes.json send.seq; 0 before the first Send.", "type": "integer", "minimum": 0 },
+    "step": { "$comment": "notes.json send.next; null before the first Send.", "enum": ["answer", "apply", null] },
+    "ok": { "$comment": "true exactly when heresay-mcp check would exit 0.", "type": "boolean" },
+    "lines": {
+      "$comment": "Exactly the lines heresay-mcp check would print, in order; at most 1,000 (the last then says how many more).",
+      "type": "array",
+      "maxItems": 1000,
+      "items": { "type": "string", "maxLength": 60000, "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*$" }
+    }
+  }
+}

@@ -97,6 +97,9 @@ export interface BrowserFiles {
   install(): Promise<'accepted' | 'dismissed' | 'unavailable'>;
   onUpdate(cb: () => void): () => void;                            // a new version is waiting
   applyUpdate(): void;                                             // activates it and reloads
+  /** Downloads the on-device speech language pack (Speech.install()). Call only inside a click; the status then
+   *  moves 'needs-download' → 'downloading' → 'ready' (or 'unavailable') through the 'speech' event. */
+  installSpeech(): Promise<void>;
 }
 /** The page's remembered choices. Omitted: never set. agentChoice: 1–40 of a-z, 0-9 and "-". */
 export interface Prefs { copiedSheetHidden?: boolean; agentChoice?: string; sidebarHidden?: boolean; primerShown?: boolean }

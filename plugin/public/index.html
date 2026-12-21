@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heresay for Claude</title>
+<style>
+  body { font: 16px/1.55 ui-sans-serif, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 640px; margin: 56px auto; padding: 0 20px; color: #1f1f1d; background: #fbfbf9; }
+  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .lede { color: #5b5b57; margin-top: 0; }
+  code { background: #efeee9; padding: 2px 6px; border-radius: 4px; font-size: 14px; word-break: break-all; }
+  ol li { margin: 6px 0; }
+  .note { color: #6b6b66; font-size: 14px; }
+  a { color: #2f5bea; }
+  @media (prefers-color-scheme: dark) { body { background: #1f1e1d; color: #f1efe8; } .lede, .note { color: #a8a69e; } code { background: #33322f; } a { color: #7f9cff; } }
+</style>
+</head>
+<body>
+<h1>Heresay for Claude</h1>
+<p class="lede">Point at a spot on a PDF and say what should change. Claude answers with edits in red that you accept or reject, right in the chat.</p>
+<h2>Add it to Claude</h2>
+<ol>
+  <li>In Claude, open <b>Settings → Connectors → Add custom connector</b>.</li>
+  <li>Name it <b>Heresay</b> and paste this address: <code id="addr">https://heresay.heresay-plugin.workers.dev/mcp</code></li>
+  <li>In a new chat, ask: <i>“Open a Heresay review.”</i></li>
+</ol>
+<p class="note">Your PDF stays in your browser. Claude gets your comments, the words near each one, and any page it asks to read. This server passes them along in memory and keeps nothing.</p>
+<p class="note">Open source: <a href="https://github.com/jaspereb/heresay">github.com/jaspereb/heresay</a>. Test build.</p>
+<script>document.getElementById('addr').textContent = location.origin + '/mcp';</script>
+</body>
+</html>

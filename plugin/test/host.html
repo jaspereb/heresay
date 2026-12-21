@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Stand-in chat host</title>
+<style>body{margin:0;font:13px system-ui} iframe{border:0;width:900px;height:700px;display:block}</style>
+</head>
+<body>
+<iframe id="view" title="Heresay" sandbox="allow-scripts allow-forms" allow="microphone"></iframe>
+<script type="module">
+// A small stand-in for a chat app that supports MCP Apps: it loads Heresay's screen the way a host does
+// (a sandboxed frame with the CSP the resource asks for) and records what the screen sends to the chat.
+const server = new URLSearchParams(location.search).get('server');
+const failMessages = Number(new URLSearchParams(location.search).get('failMessages') || 0);
+const host = (window.__host = { messages: [], contexts: [], sizes: [], reviewId: null, log: [], failLeft: failMessages });
+let rpcId = 1;
+async function mcp(method, params) {
+  const r = await fetch(`${server}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: rpcId++, method, params }) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message);
+  return j.result;
+}
+host.mcp = mcp;
+const res = (await mcp('resources/read', { uri: 'ui://heresay/review.html' })).contents[0];
+const csp = res._meta?.ui?.csp ?? {};
+const r = (csp.resourceDomains ?? []).join(' ');
+const c = (csp.connectDomains ?? []).join(' ');
+const policy = `default-src 'none'; script-src 'unsafe-inline' ${r}; style-src 'unsafe-inline' ${r}; img-src data: blob: ${r}; font-src data: blob: ${r}; media-src data: blob: ${r}; connect-src ${c}; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`;
+host.policy = policy;
+const post = (m) => document.getElementById('view').contentWindow.postMessage(m, '*');
+window.addEventListener('message', async (ev) => {
+  if (ev.source !== document.getElementById('view').contentWindow) return;
+  const m = ev.data;
+  if (!m || m.jsonrpc !== '2.0') return;
+  host.log.push(m.method ?? 'reply');
+  const reply = (result) => post({ jsonrpc: '2.0', id: m.id, result });
+  const fail = (message) => post({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message } });
+  switch (m.method) {
+    case 'ui/initialize':
+      return reply({
+        protocolVersion: m.params.protocolVersion,
+        hostInfo: { name: 'stand-in host', version: '1' },
+        hostCapabilities: { serverTools: {}, message: { text: {} }, updateModelContext: { text: {} }, openLinks: {} },
+        hostContext: { theme: 'light', displayMode: 'inline', availableDisplayModes: ['inline', 'fullscreen'], containerDimensions: { width: 900, maxHeight: 700 }, locale: 'en-US' },
+      });
+    case 'ui/notifications/initialized':
+      post({ jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: { arguments: { title: 'Test review' } } });
+      post({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: open });
+      return;
+    case 'ui/message':
+      if (host.failLeft > 0) { host.failLeft--; host.refused = (host.refused ?? 0) + 1; return reply({ isError: true }); }
+      host.messages.push(m.params.content.map((b) => b.text).join('\n'));
+      return reply({});
+    case 'ui/update-model-context':
+      host.contexts.push(m.params.content?.map((b) => b.text).join('\n') ?? '');
+      return reply({});
+    case 'ui/request-display-mode':
+      return reply({ mode: m.params.mode });
+    case 'ui/notifications/size-changed':
+      host.sizes.push(m.params);
+      return;
+    case 'tools/call':
+      try { return reply(await mcp('tools/call', m.params)); } catch (e) { return fail(String(e)); }
+    default:
+      if (m.id !== undefined && m.method) return fail(`not supported: ${m.method}`);
+  }
+});
+const frame = document.getElementById('view');
+const open = await mcp('tools/call', { name: 'open_review', arguments: { title: 'Test review' } });
+host.reviewId = open.structuredContent.reviewId;
+frame.srcdoc = res.text.replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${policy}">`);
+host.ready = true;
+</script>
+</body>
+</html>

@@ -50,7 +50,8 @@ export function openSheet(opts: { label: string; narrow?: boolean; build: (sheet
   openSheets++;
   document.addEventListener('keydown', onKey, true);
   const first = (opts.initialFocus ? sheet.querySelector<HTMLElement>(opts.initialFocus) : null) ?? focusables(sheet)[0];
-  requestAnimationFrame(() => first?.focus());
+  // Unless focus is already inside (a key pressed before the first frame, which may also have redrawn `first`).
+  requestAnimationFrame(() => { if (!sheet.contains(document.activeElement)) first?.focus(); });
   return { el: sheet, close, closed };
 }
 

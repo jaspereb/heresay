@@ -86,7 +86,9 @@ public struct JSONParseError: Error, Equatable, Sendable, CustomStringConvertibl
 }
 
 /// A parsed document and the line where each value starts, by path: "" for the root, "/changes/2" for an array
-/// item, "/changes/2/quote" for a member. Only the first four levels are recorded.
+/// item, "/changes/2/quote" for a member. Only the first `lineDepth` levels below the root are recorded, only paths
+/// of up to `linePathLength` UTF-16 units (the TypeScript twin counts the same way), and only the first `lineCount`
+/// paths in the file.
 public struct ParsedJSON: Sendable {
     public var value: JSON
     public var lines: [String: Int]
@@ -94,6 +96,12 @@ public struct ParsedJSON: Sendable {
 
 public enum JSONParser {
     public static let maxDepth = 64
+    /// Every path a check looks up (/round, /changes/2, /applied/<id>…) is short and near the top. Without these
+    /// limits one long key over a long list costs key × items (a 2.5 MB agent.json ran out of memory), and a 5 MB file
+    /// of tiny values keeps 2.5 million paths. TypeScript's are the same, so check.json still matches heresay-mcp.
+    public static let lineDepth = 4
+    public static let linePathLength = 256
+    public static let lineCount = 100_000
 
     public static func parse(_ data: Data) throws -> ParsedJSON {
         var p = Parser(bytes: [UInt8](data))
@@ -134,9 +142,16 @@ public enum JSONParser {
             }
         }
 
-        mutating func value(path: String, depth: Int) throws -> JSON {
+        /// The path of a member or item, or nil when its line isn't kept (then none of its children's are either).
+        func childPath(_ path: String?, depth: Int, _ name: String) -> String? {
+            guard let path, depth + 1 <= JSONParser.lineDepth, lines.count < JSONParser.lineCount,
+                  path.utf16.count + 1 + name.utf16.count <= JSONParser.linePathLength else { return nil }
+            return path + "/" + name
+        }
+
+        mutating func value(path: String?, depth: Int) throws -> JSON {
             guard depth < JSONParser.maxDepth else { throw fail("the JSON is nested too deeply") }
-            if depth <= 4 { lines[path] = line }
+            if let path { lines[path] = line }
             guard i < bytes.count else { throw fail("the JSON ends too early") }
             switch bytes[i] {
             case UInt8(ascii: "{"): return try object(path: path, depth: depth)
@@ -159,7 +174,7 @@ public enum JSONParser {
             i += w.count
         }
 
-        mutating func object(path: String, depth: Int) throws -> JSON {
+        mutating func object(path: String?, depth: Int) throws -> JSON {
             i += 1
             var o = JSONObject()
             skipSpace()
@@ -176,7 +191,7 @@ public enum JSONParser {
                 guard i < bytes.count, bytes[i] == UInt8(ascii: ":") else { throw fail("expected : after the key \"\(key)\"") }
                 i += 1
                 skipSpace()
-                o[key] = try value(path: path + "/" + key, depth: depth + 1)
+                o[key] = try value(path: childPath(path, depth: depth, key), depth: depth + 1)
                 skipSpace()
                 guard i < bytes.count else { throw fail("the JSON ends inside an object; a } is missing") }
                 if bytes[i] == UInt8(ascii: ",") { i += 1; continue }
@@ -185,7 +200,7 @@ public enum JSONParser {
             }
         }
 
-        mutating func array(path: String, depth: Int) throws -> JSON {
+        mutating func array(path: String?, depth: Int) throws -> JSON {
             i += 1
             var a: [JSON] = []
             skipSpace()
@@ -193,7 +208,7 @@ public enum JSONParser {
             while true {
                 skipSpace()
                 if i < bytes.count && bytes[i] == UInt8(ascii: "]") { throw fail("remove the comma before ]") }
-                a.append(try value(path: path + "/\(a.count)", depth: depth + 1))
+                a.append(try value(path: childPath(path, depth: depth, String(a.count)), depth: depth + 1))
                 skipSpace()
                 guard i < bytes.count else { throw fail("the JSON ends inside a list; a ] is missing") }
                 if bytes[i] == UInt8(ascii: ",") { i += 1; continue }

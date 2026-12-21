@@ -105,10 +105,11 @@ export function shimHandleStore(): HandleStore {
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, back(x)]));
     return v;
   };
-  const run = async <T>(method: keyof HandleStore, ...args: unknown[]): Promise<T> => back(await call('store', method, ...args.map(out))) as T;
+  const run = async <T>(method: keyof (HandleStore), ...args: unknown[]): Promise<T> => back(await call('store', method, ...args.map(out))) as T;
   return {
     roots: () => run('roots'),
     putRoot: (r) => run('putRoot', r),
+    deleteRoot: (key) => run('deleteRoot', key),
     reviews: () => run('reviews'),
     review: (key) => run('review', key),
     putReview: (r) => run('putReview', r),

@@ -253,6 +253,10 @@ export const BROWSER = {
   unsupportedTitle: 'Heresay needs Chrome or Edge on a computer.',
   unsupportedBody: "This browser can't let Heresay save notes next to your PDF.",
   tryDemo: 'Try the demo',
+  /** Below the buttons: the address to open in Edge or Chrome, with [Copy link]. */
+  openThisIn: 'To use Heresay, open this address in Edge or Chrome on a computer:',
+  copyLink: 'Copy link',
+  linkCopied: 'Link copied',
   downloadMac: 'Download for Mac',
   howToInstall: 'How to install',
   framed: 'Open Heresay in its own tab.',
@@ -281,8 +285,9 @@ export const BROWSER = {
   sampleTitle: 'Open the sample',
   sampleBody: 'The sample is a 2-page grant application with three mistakes to find. Heresay saves it in a folder you choose, so your agent can practise on it.',
 
-  // §5.6 the ⋯ menu
+  // §5.6 the ⋯ menu. "Connect your agent" is the one name for Connect in the browser app: menu, toolbar and sheet.
   more: 'More',
+  connect: 'Connect your agent',
   menuWhole: 'Note on the whole document',
   menuConnect: 'Connect your agent…',
   menuWhere: 'Where are my notes?',
@@ -306,11 +311,19 @@ export const BROWSER = {
   speechNoWords: "Speech isn't working in this browser right now. Your audio is saved; type what you said.",
   micBlocked: 'The microphone is off for Heresay. You can type your notes instead. To turn it on, click the icon at the left of the address bar (or ⋯ › Site settings in the Heresay window) and allow the microphone.',
   micBlockedSaid: 'Microphone blocked.',
-  notHearing: (device: string | null) => device ? `Not hearing anything. Check the microphone (${device}).` : 'Not hearing anything. Check your microphone.',
+  notHearing: (device: string | null) => {
+    // Windows names the default device "Default - Microphone (Realtek(R) Audio)": keep the device's own name, quoted.
+    const name = device?.replace(/^(Default|Communications)\s+-\s+/i, '').trim();
+    return name ? `Not hearing anything. Check the microphone "${name}".` : 'Not hearing anything. Check your microphone.';
+  },
+  /** The recording pill's hint, with this computer's key names. */
+  saveCancel: (mac: boolean) => [mac ? '↩ Save' : 'Enter Save', mac ? 'esc Cancel' : 'Esc Cancel', 'or click the next spot'] as const,
 
   // §5.11 Connect sheet (browser)
   codeSteps: ['Open a terminal in your project folder, the one that holds the PDF or a folder above it, and run ', 'claude', '.'] as const,
   codexSteps: ['Open a terminal in your project folder and run ', 'codex', '.'] as const,
+  /** Under step 1 on Windows: how to open a terminal in a folder. */
+  terminalHere: 'To open one, right-click the folder in File Explorer and choose Open in Terminal. On Windows 10, hold Shift as you right-click and choose Open PowerShell window here.',
   pasteStep: ['Press ', 'Send to agent', ' and paste the message.'] as const,
   codeWindows: ['On Windows, Claude Code works in PowerShell, Git Bash or WSL. In WSL, keep the project on the Windows drive (', '/mnt/c/…', '), so Heresay and Claude see the same files.'] as const,
   filesNoSetup: 'No setup. Start your agent in the folder that holds the PDF, or a folder above it. Send copies a message that points it at the instructions in the notes folder.',
@@ -318,7 +331,9 @@ export const BROWSER = {
 
   // §5.12 Message copied (browser)
   pasteIt: (paste: string, enter: string) => `Paste it into your agent (${paste}) and press ${enter}. Replies will appear here.`,
-  whereTip: 'If your agent asks where the PDF is: in File Explorer, select it and press Ctrl+Shift+C to copy its full path.',
+  /** After Make version N: what comes back is the new PDF, not replies. */
+  pasteItVersion: (paste: string, enter: string, version: number) => `Paste it into your agent (${paste}) and press ${enter}. Version ${version} will appear here.`,
+  whereTip: 'If your agent asks where the PDF is: in File Explorer, select it and press Ctrl+Shift+C to copy its full path (on Windows 10, Shift + right-click › Copy as path).',
   whereTipMac: 'If your agent asks where the PDF is: in Finder, select it and press ⌥⌘C to copy its full path.',
   dontShowAgain: "Don't show again",
   ok: 'OK',
@@ -328,8 +343,12 @@ export const BROWSER = {
   // §5.13 other messages
   busy: 'This review is already open in another Heresay window.',
   closeWindow: 'Close this window',
-  lostAccess: (folder: string) => `Heresay lost access to the folder "${folder}". Your notes are kept in memory.`,
-  recovered: 'Recovered a recording from last time.',
+  lostAccess: (folder: string) => `Heresay lost access to the folder "${folder}". Your notes are safe while this window stays open.`,
+  recovered: (note: number | null) => note === null ? 'Recovered a recording from last time.' : `Recovered a recording from last time, in note ${note}.`,
+  /** The agent's PDF: §4.15, distinct from the app's own update below. */
+  versionReady: (n: number) => `Version ${n} is ready.`,
+  /** A broken agent.json: the line number is in the fix request the agent gets, not in the user's words. */
+  agentBroken: "Your agent's reply file has a mistake, so Heresay shows its last good version. Your notes are safe.",
   update: 'A new version of Heresay is ready.',
   reload: 'Reload',
 } as const;

@@ -4,6 +4,7 @@ import type { Host, Recording } from '../host/host.ts';
 import type { Store } from '../core/store.ts';
 import { formatDuration, h, reducedMotion } from './dom.ts';
 import { icon } from './icons.ts';
+import { keys } from './keys.ts';
 import { BROWSER, COPY } from './copy.ts';
 import { announce } from './feedback.ts';
 
@@ -44,7 +45,7 @@ export class Recorder {
     this.warnText = h('span', null, host.kind === 'browser' ? BROWSER.notHearing(null) : COPY.notHearing(null));
     const meter = h('span.meter', { 'aria-hidden': 'true' });
     for (let i = 0; i < BARS; i++) { const b = h('i'); this.bars.push(b); meter.append(b); }
-    const [save, cancel, next] = COPY.saveCancelHint;
+    const [save, cancel, next] = host.kind === 'browser' ? BROWSER.saveCancel(keys.mac) : COPY.saveCancelHint;
     this.labelEl = h('span.label', null, COPY.recording);
     this.pill = h('div.rec-pill', { role: 'status', 'aria-label': COPY.recording, 'data-testid': 'rec-pill', hidden: true },
       h('div.top', null, this.numEl, h('span.rec-dot', { 'aria-hidden': 'true' }), this.labelEl, this.timeEl, meter),

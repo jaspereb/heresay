@@ -92,6 +92,7 @@ export class ReviewApp {
   private updateWaiting = false;
   /** Browser app: the speech status seen last, to say "Speech is ready." once it changes to ready. */
   private lastSpeech: Hello['speech'];
+  private repliedOff: (() => void) | null = null;
   private noWords = false;
   private audioUrl: string | null = null;
 
@@ -125,7 +126,7 @@ export class ReviewApp {
       // Focus goes back to ⋯ before a command runs, so a sheet it opens returns focus there when it closes.
       more: this.browser ? (anchor) => openMenu(anchor,
         this.moreMenu().map((it) => (it === 'sep' ? it : { ...it, run: () => { anchor.focus(); it.run(); } })), BROWSER.more) : undefined,
-    }, { mac: host.kind === 'mac' });
+    }, { mac: host.kind === 'mac', connect: this.browser ? BROWSER.connect : undefined });
     this.canvas = new Canvas({
       place: (page, anchor) => void this.place({ page, anchor }),
       selectNote: (id) => this.selectNote(id, 'page'),
@@ -188,7 +189,7 @@ export class ReviewApp {
         // Nothing new (or the agent finished making the next version: the banner says that): no toast.
         if (n.change + n.question + n.answer + n.decline === 0 || this.store.state.send?.next === 'apply') return;
         const name = r.name ? agentDisplayName(r.name) : 'Your agent';
-        this.toasts.show(repliedToast(name, n.change, n.question, n.answer, n.decline),
+        this.repliedOff = this.toasts.show(repliedToast(name, n.change, n.question, n.answer, n.decline),
           { label: COPY.review, run: () => this.step(1) }, { key: 'replied', ms: 10000 });
       }, 0);
     }));
@@ -297,11 +298,14 @@ export class ReviewApp {
       const k = e.key.toLowerCase();
       if (e.key === 'Enter') { e.preventDefault(); void (e.shiftKey ? this.makeVersion() : this.send()); return; }
       if (k === 'n' && e.shiftKey) { e.preventDefault(); void this.place({ page: null }); return; }
-      if ((k === '=' || k === '+') && !e.ctrlKey) { e.preventDefault(); this.view.zoomIn(); return; }
-      if (k === '-' && !e.ctrlKey) { e.preventDefault(); this.view.zoomOut(); return; }
-      if (k === '0' && !e.ctrlKey) { e.preventDefault(); this.view.zoomReset(); return; }
+      // On a Mac, Ctrl+= is the browser's own zoom; elsewhere the demo shows Ctrl+= as its zoom (pcDemo), so it takes it.
+      const zoomKey = !e.ctrlKey || this.pcDemo;
+      if ((k === '=' || k === '+') && zoomKey) { e.preventDefault(); this.view.zoomIn(); return; }
+      if ((k === '-' || k === '_') && zoomKey) { e.preventDefault(); this.view.zoomOut(); return; }
+      if (k === '0' && zoomKey) { e.preventDefault(); this.view.zoomReset(); return; }
       if (k === 's' && e.ctrlKey && e.metaKey) { e.preventDefault(); this.toggleSidebar(); return; }
       if (k === 'z' && !typing) { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return; }
+      if (k === 'y' && !typing && this.pcDemo) { e.preventDefault(); this.redo(); return; }
       return;
     }
     if (cmd) return;
@@ -335,7 +339,7 @@ export class ReviewApp {
       case 'p': case 'P': if (sel) { e.preventDefault(); this.play(sel.id); } return;
       case 'Backspace': case 'Delete': if (sel) { e.preventDefault(); this.deleteNote(sel.id); } return;
       // The browser app's whole-document note: Ctrl+Shift+N opens a private window there (SPEC-2 §4.9).
-      case 'N': if (this.browser && e.shiftKey && !e.altKey) { e.preventDefault(); void this.place({ page: null }); } return;
+      case 'N': if ((this.browser || this.pcDemo) && e.shiftKey && !e.altKey) { e.preventDefault(); void this.place({ page: null }); } return;
       default: return;
     }
   }
@@ -355,6 +359,10 @@ export class ReviewApp {
   }
 
   private canRecord(): boolean { return this.host.caps.record && !this.micUnavailable; }
+
+  /** The demo on Windows or Linux shows the browser app's Ctrl labels (keys.ts), so it also takes Ctrl+= and Ctrl+Y,
+   *  and Shift+N for the whole document (Ctrl+Shift+N opens a private window there). ⌘ and Ctrl both still work. */
+  private get pcDemo(): boolean { return this.host.kind === 'demo' && !keys.mac; }
 
   private inScroller(t: EventTarget | null): boolean {
     return t === document.body || t === this.canvas.scroller;
@@ -415,6 +423,8 @@ export class ReviewApp {
     let saveLine: string[];
     if (this.host.kind === 'demo') saveLine = ['Demo: everything stays in this tab', 'Reload the page to start again.'];
     else if (sess.fallbackFolder) saveLine = ['Saved in your Library folder', COPY.neverUploads];
+    // The browser app's footer agrees with the toolbar when a save fails (lost folder access, disk full).
+    else if (this.browser && s.save.state === 'failed') saveLine = [COPY.notSaved, COPY.neverUploads];
     else saveLine = [`${COPY.savedNextTo}${sess.sync ? ` · ${COPY.syncsWith(sess.sync)}` : ''}`, COPY.neverUploads];
     return {
       selection: this.selection,
@@ -424,6 +434,7 @@ export class ReviewApp {
       canRecord: this.host.caps.record && !this.micUnavailable,
       demo: this.host.kind === 'demo',
       browser: this.browser,
+      speechPending: this.browser && (this.hello.speech === 'needs-download' || this.hello.speech === 'downloading'),
       canPlay: (v: NoteView) => (this.host.caps.record ? !!v.note.audio : this.canReadAloud && !!v.note.transcript.text.trim()),
       agentName: this.agentName(s),
       waiting: this.waiting(s),
@@ -450,7 +461,7 @@ export class ReviewApp {
     const out: NoticeSpec[] = [];
     const recording = this.recorder.busy;
     if (this.incomingSha && this.incomingSha !== this.notNowSha && !recording && !this.startingRound) {
-      out.push({ key: 'incoming', tone: 'ready', icon: 'page', text: COPY.newVersionReady, actions: [
+      out.push({ key: 'incoming', tone: 'ready', icon: 'page', text: this.browser ? BROWSER.versionReady(s.round + 1) : COPY.newVersionReady, actions: [
         { label: startRoundLabel(s.round + 1), primary: true, run: () => void this.startRound() },
         { label: COPY.notNow, run: () => { this.notNowSha = this.incomingSha; this.queueRender(); } }] });
     }
@@ -465,7 +476,7 @@ export class ReviewApp {
     }
     const ae = s.agentError;
     if (ae?.kind === 'parse') {
-      out.push({ key: 'agent', tone: 'warn', text: COPY.agentBroken(ae.line), actions: [{ label: COPY.copyFixRequest, run: () => void this.copy(ae.fixRequest, 'Fix request copied') }] });
+      out.push({ key: 'agent', tone: 'warn', text: this.browser ? BROWSER.agentBroken : COPY.agentBroken(ae.line), actions: [{ label: COPY.copyFixRequest, run: () => void this.copy(ae.fixRequest, 'Fix request copied') }] });
     } else if (ae?.kind === 'round') {
       out.push({ key: 'agent', tone: 'warn', text: COPY.otherRound, dismissible: true });
     } else if (ae?.kind === 'format') {
@@ -486,7 +497,7 @@ export class ReviewApp {
       else if (sp === 'unavailable' || sp === 'denied') out.push({ key: 'speech', tone: 'info', icon: 'type', text: COPY.noSpeech, dismissible: true });
       else if (sp === 'needs-download') out.push({ key: 'speech', tone: 'info', icon: 'type', text: COPY.speechOffline, dismissible: true });
     }
-    if (this.browser && s.recovered > 0) out.push({ key: 'recovered', tone: 'info', icon: 'mic', text: BROWSER.recovered, dismissible: true });
+    if (this.browser && s.recovered > 0) out.push({ key: 'recovered', tone: 'info', icon: 'mic', text: BROWSER.recovered(s.recovered === 1 ? s.recoveredNote : null), dismissible: true });
     if (this.browser && this.updateWaiting && !recording) {
       out.push({ key: 'update', tone: 'ready', icon: 'refresh', text: BROWSER.update, actions: [{ label: BROWSER.reload, primary: true, run: () => void this.applyUpdate() }] });
     }
@@ -596,9 +607,17 @@ export class ReviewApp {
     this.sidebar.scrollToNote(next.noteId);
   }
 
+  /** In the browser app, "… replied [Review]" goes once the user is reviewing, so it doesn't stack under the next toast. */
+  private reviewing(): void {
+    if (!this.browser) return;
+    this.repliedOff?.();
+    this.repliedOff = null;
+  }
+
   private decide(cid: string, verdict: Verdict): void {
     const c = this.store.state.changes.find((x) => x.id === cid);
     if (!c) return;
+    this.reviewing();
     this.store.decide(cid, verdict);
     if (verdict === 'rejected') {
       // Undo here means "this change", whatever happened since: only while it is still rejected.
@@ -629,6 +648,7 @@ export class ReviewApp {
   private decideAll(verdict: Verdict): void {
     const n = this.store.decideAll(verdict);
     if (!n) return;
+    this.reviewing();
     const text = `${verdict === 'accepted' ? 'Accepted' : 'Rejected'} ${plural(n, 'change')}`;
     this.undoToast(text, 'decide');
     this.current = null;
@@ -967,7 +987,8 @@ export class ReviewApp {
         sheet.append(
           h('div.sheet-h', null, h('div.big-icon', null, icon('copy')), h('h2', null, COPY.messageCopied)),
           h('div.sheet-b', null,
-            h('p.sheet-lead', { 'data-testid': 'paste-instruction' }, BROWSER.pasteIt(keys.paste, keys.enter)),
+            h('p.sheet-lead', { 'data-testid': 'paste-instruction' }, kind === 'apply'
+              ? BROWSER.pasteItVersion(keys.paste, keys.enter, this.nextVersion(this.store.state)) : BROWSER.pasteIt(keys.paste, keys.enter)),
             h('p.sheet-tip', { 'data-testid': 'where-tip' }, icon('info'), h('span', null, keys.mac ? BROWSER.whereTipMac : BROWSER.whereTip))),
           h('div.sheet-f', null, h('span.grow'),
             h('button.btn', { type: 'button', onclick: () => { prefs.set('copiedSheetHidden', true); close(); } }, BROWSER.dontShowAgain),

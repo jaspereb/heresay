@@ -10,10 +10,10 @@ import { decodeNotesLenient, encodeNotes, validateNotes, validateRoundStart, val
 import { NOT_UTF8, utf8Body } from '../../core/check.ts';
 import type { Backups } from './backup.ts';
 import {
-  ProtocolError, asProtocol, dirOrNull, fail, fileOrNull, kindOf, listEntries, makeDirs, readBytes, readFileBytes,
-  removeIfThere, sha256, utf8Text, writeBytes, writeText, type WriteOptions,
+  ProtocolError, asProtocol, dirOrNull, fail, fileOrNull, filesMatching, kindOf, listEntries, makeDirs, readBytes,
+  readFileBytes, removeIfEmpty, removeIfThere, sha256, utf8Text, writeBytes, writeText, type WriteOptions,
 } from './fsutil.ts';
-import { finishRoundStart, readLivePdf, stageRound, stagedRound } from './rounds.ts';
+import { clearNext, finishRoundStart, readLivePdf, stageRound, stagedRound } from './rounds.ts';
 
 export type FolderFile = 'notes' | 'text' | 'agent';
 const FILE_NAME: Record<FolderFile, string> = { notes: 'notes.json', text: 'text.json', agent: 'agent.json' };
@@ -21,6 +21,9 @@ const MAX_BYTES: Record<FolderFile, number> = { notes: LIMITS.jsonBytes, text: L
 const MAX_CROP_BASE64 = 3 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 64 * 1024 * 1024;
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+/** history/round-N/, and the swap files a stopped round start leaves in it. */
+const ROUND_DIR = /^round-[1-9][0-9]{0,5}$/;
+const ROUND_SWAP_LEFTOVER = /^(document\.pdf|notes\.json|text\.json|agent\.json)(\.[0-9]+)?\.crswap$/;
 
 /** The PDF's name without `.pdf` (any case), plus `.heresay`. */
 export function folderNameFor(pdfName: string): string {
@@ -48,6 +51,8 @@ export interface FolderOptions {
   backups: Backups | null;
   /** The folder's backup identity: "<root key>/<path inside the root>/<name>.heresay". */
   identity: string;
+  /** The review id this PDF last had (the record's): finds the backup when the identity has changed since. */
+  reviewId?: string | null;
   /** For notes.broken-<time>.json. */
   now?: () => number;
   write?: WriteOptions;
@@ -70,6 +75,8 @@ export class BrowserFolder {
   readonly #o: FolderOptions;
   #round: number;
   #roundSha: string;
+  /** Every write and round start runs after the one before it settles (BUGS-2 §1, §2). */
+  #queue: Promise<unknown> = Promise.resolve();
   readonly reviewId: string;
 
   private constructor(pdfDir: FsDir, pdfName: string, dir: FsDir, notes: NotesFile, readOnly: boolean, o: FolderOptions) {
@@ -88,6 +95,25 @@ export class BrowserFolder {
   get roundSha(): string { return this.#roundSha; }
   get options(): FolderOptions { return this.#o; }
 
+  /** The review id in the notes folder beside `pdfName` (notes.json, or a staged copy), read without changing
+   *  anything; null when there is no folder or no notes.json that reads. For the review's lock before open. */
+  static async peekReviewId(pdfDir: FsDir, pdfName: string): Promise<string | null> {
+    try {
+      const dir = await dirOrNull(pdfDir, folderNameFor(pdfName));
+      return dir ? (await readNotes(dir)).notes.review.id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Runs `fn` once every write and round start before it has settled, so a save can't land in the middle of a round
+   *  start, and its round check sees the round the one before it left. */
+  #serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.#queue.then(fn, fn);
+    this.#queue = run.catch(() => {});
+    return run;
+  }
+
   // ---------------------------------------------------------------- opening
 
   /**
@@ -100,11 +126,11 @@ export class BrowserFolder {
       const existing = await dirOrNull(pdfDir, name);
       if (existing) return await BrowserFolder.#openExisting(pdfDir, pdfName, existing, o);
       if ((await kindOf(pdfDir, name)) === 'file') throw fail('E_IO', `${name} is a file, not a folder`);
-      const backup = o.backups ? await o.backups.find(o.identity) : null;
+      const backup = o.backups ? await o.backups.find(o.identity, o.reviewId, pdfName) : null;
       if (backup) {
         const dir = await makeDirs(pdfDir, [name]);
         if (await o.backups!.restoreMissing(dir, backup)) return await BrowserFolder.#openExisting(pdfDir, pdfName, dir, o);
-        await removeIfThere(pdfDir, name, true).catch(() => {});
+        await removeIfEmpty(pdfDir, name).catch(() => {});
       }
       return await BrowserFolder.#create(pdfDir, pdfName, o);
     } catch (e) {
@@ -136,7 +162,7 @@ export class BrowserFolder {
       return folder;
     } catch (e) {
       // Don't leave a half-made folder behind.
-      await removeIfThere(pdfDir, name, true).catch(() => {});
+      await undoCreate(pdfDir, name).catch(() => {});
       throw e;
     }
   }
@@ -144,7 +170,7 @@ export class BrowserFolder {
   static async #openExisting(pdfDir: FsDir, pdfName: string, dir: FsDir, o: FolderOptions, depth = 0): Promise<BrowserFolder> {
     if ((await kindOf(dir, 'notes.json')) === 'missing' && (await kindOf(dir, '.next')) === 'missing') {
       // An agent's build or a sync deleted notes.json: put back what the backup has.
-      const backup = o.backups ? await o.backups.find(o.identity) : null;
+      const backup = o.backups ? await o.backups.find(o.identity, o.reviewId, pdfName) : null;
       if (backup) await o.backups!.restoreMissing(dir, backup);
     }
     let brokenNotes: string | null = null;
@@ -155,7 +181,7 @@ export class BrowserFolder {
       if (!(e instanceof NotesUnreadable)) throw e;
       if (e.format > 1) throw fail('E_READ_ONLY', 'these notes are from a newer Heresay; update Heresay to open them');
       // notes.json is damaged: keep it aside and put back the backup's copy, if there is one that reads.
-      brokenNotes = await restoreBrokenNotes(dir, o);
+      brokenNotes = await restoreBrokenNotes(dir, pdfName, o);
       if (!brokenNotes) throw fail('E_INVALID', 'notes.json is damaged and there is no backup of it');
       read = await readNotes(dir);
     }
@@ -168,7 +194,7 @@ export class BrowserFolder {
         await finishRoundStart(dir, () => tmp.writeFolderFiles(), o.write);
         return BrowserFolder.#openExisting(pdfDir, pdfName, dir, o, depth + 1);
       }
-      await removeIfThere(dir, '.next', true); // staging never finished, so the old round is intact
+      await clearNext(dir); // staging never finished, so the old round is intact
     }
     if (!readOnly && read.notes.review.pdf !== `../${pdfName}`) {
       // The PDF and its folder were renamed together: point review.pdf at the PDF again, or agents are refused.
@@ -197,9 +223,7 @@ export class BrowserFolder {
     const removed: string[] = [];
     const sweep = async (dir: FsDir | null, pattern: RegExp, prefix: string): Promise<void> => {
       if (!dir) return;
-      const names: string[] = [];
-      for await (const [name, entry] of dir.entries()) if (entry.kind === 'file' && pattern.test(name)) names.push(name);
-      for (const name of names) {
+      for (const name of await filesMatching(dir, pattern)) {
         await removeIfThere(dir, name).catch(() => {});
         removed.push(prefix + name);
       }
@@ -208,6 +232,15 @@ export class BrowserFolder {
     await sweep(this.dir, APP_SWAP_LEFTOVER, '');
     await sweep(await dirOrNull(this.dir, 'crops'), MEDIA_SWAP_LEFTOVER, 'crops/');
     await sweep(await dirOrNull(this.dir, 'audio'), MEDIA_SWAP_LEFTOVER, 'audio/');
+    // A round start stopped while copying into history/ leaves swap files there too.
+    const history = await dirOrNull(this.dir, 'history');
+    if (history) {
+      for (const [name, entry] of await listEntries(history)) {
+        if (entry.kind !== 'directory' || !ROUND_DIR.test(name)) continue;
+        await sweep(entry, ROUND_SWAP_LEFTOVER, `history/${name}/`);
+        await sweep(await dirOrNull(entry, 'crops'), MEDIA_SWAP_LEFTOVER, `history/${name}/crops/`);
+      }
+    }
     return removed;
   }
 
@@ -238,12 +271,15 @@ export class BrowserFolder {
   /** `file.write` for notes or text: the same checks as Swift's (core/validate.ts), then an atomic write. */
   async write(file: 'notes' | 'text', json: string): Promise<void> {
     this.#writable();
-    validateWrite(file, json, { round: this.#round, reviewId: this.reviewId, sha: this.#roundSha });
-    try {
-      await writeText(this.dir, FILE_NAME[file], json, this.#o.write);
-    } catch (e) {
-      throw asProtocol(e, `couldn't save ${FILE_NAME[file]}`);
-    }
+    return this.#serial(async () => {
+      // Checked here, in turn: a round start queued before this save has moved the round on.
+      validateWrite(file, json, { round: this.#round, reviewId: this.reviewId, sha: this.#roundSha });
+      try {
+        await writeText(this.dir, FILE_NAME[file], json, this.#o.write);
+      } catch (e) {
+        throw asProtocol(e, `couldn't save ${FILE_NAME[file]}`);
+      }
+    });
   }
 
   /** `file.writeCrop`: crops/<note id>.png, after Swift's checks. */
@@ -261,11 +297,13 @@ export class BrowserFolder {
     }
     if (png.length > LIMITS.cropBytes) throw fail('E_TOO_LARGE', 'the crop is over 2 MB');
     if (!PNG.every((b, i) => png[i] === b)) throw fail('E_INVALID', 'the crop is not a PNG');
-    try {
-      await writeBytes(await makeDirs(this.dir, ['crops']), `${noteId}.png`, png, this.#o.write);
-    } catch (e) {
-      throw asProtocol(e, `couldn't save the crop for ${noteId}`);
-    }
+    return this.#serial(async () => {
+      try {
+        await writeBytes(await makeDirs(this.dir, ['crops']), `${noteId}.png`, png, this.#o.write);
+      } catch (e) {
+        throw asProtocol(e, `couldn't save the crop for ${noteId}`);
+      }
+    });
   }
 
   /**
@@ -275,19 +313,38 @@ export class BrowserFolder {
    */
   async startRound(notesJson: string, textJson: string): Promise<void> {
     this.#writable();
-    const { notes, text } = validateRoundStart(notesJson, textJson, this.#round, this.reviewId);
+    return this.#serial(async () => {
+      const { notes, text } = validateRoundStart(notesJson, textJson, this.#round, this.reviewId);
+      try {
+        await stageRound(this.dir, async () => {
+          const live = await readLivePdf(this.pdfDir, this.pdfName);
+          if (!live) throw fail('E_NOT_FOUND', `${this.pdfName} has gone`);
+          return live;
+        }, text.pdfSha256, notesJson, textJson, this.#round, this.#o.write);
+        await finishRoundStart(this.dir, () => this.writeFolderFiles(), this.#o.write);
+      } catch (e) {
+        // The new notes.json may have landed before the failure: the round is what the disk says (BUGS-2 §1).
+        await this.#rereadRound();
+        throw asProtocol(e, "couldn't start the next round");
+      }
+      this.#round = notes.round.n;
+      this.#roundSha = notes.round.pdfSha256;
+    });
+  }
+
+  /** Takes the round from the top-level notes.json, when it reads and is this review's. A staged copy doesn't count:
+   *  until it has landed, the old round's notes.json is the one to save to. */
+  async #rereadRound(): Promise<void> {
     try {
-      await stageRound(this.dir, async () => {
-        const live = await readLivePdf(this.pdfDir, this.pdfName);
-        if (!live) throw fail('E_NOT_FOUND', `${this.pdfName} has gone`);
-        return live;
-      }, text.pdfSha256, notesJson, textJson, this.#round, this.#o.write);
-      await finishRoundStart(this.dir, () => this.writeFolderFiles(), this.#o.write);
-    } catch (e) {
-      throw asProtocol(e, "couldn't start the next round");
+      const bytes = await readBytes(this.dir, 'notes.json', LIMITS.jsonBytes);
+      if (!bytes || bytes.length === 0) return;
+      const { notes } = decodeNotesLenient(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      if (notes.review.id !== this.reviewId) return;
+      this.#round = notes.round.n;
+      this.#roundSha = notes.round.pdfSha256;
+    } catch {
+      // keep what we had
     }
-    this.#round = notes.round.n;
-    this.#roundSha = notes.round.pdfSha256;
   }
 
   // ---------------------------------------------------------------- PDFs and audio
@@ -370,13 +427,38 @@ export class BrowserFolder {
     if (!this.#o.backups) return false;
     try {
       await listEntries(this.pdfDir); // the PDF's folder must still be there
-      const backup = await this.#o.backups.find(this.#o.identity);
+      const backup = await this.#o.backups.find(this.#o.identity, this.reviewId, this.pdfName);
       if (!backup) return false;
       const dir = await makeDirs(this.pdfDir, [this.name]);
       return await this.#o.backups.restoreMissing(dir, backup);
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Makes the folder again after it was deleted with no backup to restore from (the poller's "gone" with backups off):
+   * the folder, this round's copy of the PDF while the live PDF is still that version, .gitignore and
+   * AGENT-INSTRUCTIONS.md. The page then writes notes.json and text.json from what it holds. True when it was made.
+   * Does nothing while the PDF's own folder is gone.
+   */
+  async remake(): Promise<boolean> {
+    if (this.readOnly) return false;
+    return this.#serial(async () => {
+      try {
+        await listEntries(this.pdfDir);
+        const dir = await makeDirs(this.pdfDir, [this.name]);
+        const round = await makeDirs(dir, ['history', `round-${this.#round}`]);
+        if (!(await fileOrNull(round, 'document.pdf'))) {
+          const live = await readLivePdf(this.pdfDir, this.pdfName).catch(() => null);
+          if (live && (await sha256(live)) === this.#roundSha) await writeBytes(round, 'document.pdf', live, this.#o.write);
+        }
+        await this.writeFolderFiles();
+        return true;
+      } catch {
+        return false;
+      }
+    });
   }
 
   /** The folder as it is now on disk (it may have been deleted and made again since open). */
@@ -438,9 +520,9 @@ const utcStamp = (ms: number): string => {
 
 /** Moves a damaged notes.json aside as notes.broken-<UTC time>.json and copies the backup's in, when the backup has
  *  one that reads. Returns the damaged file's new name, or null (then nothing changed). */
-async function restoreBrokenNotes(dir: FsDir, o: FolderOptions): Promise<string | null> {
+async function restoreBrokenNotes(dir: FsDir, pdfName: string, o: FolderOptions): Promise<string | null> {
   if (!o.backups) return null;
-  const backup = await o.backups.find(o.identity);
+  const backup = await o.backups.find(o.identity, o.reviewId, pdfName);
   if (!backup) return null;
   const saved = await readBytes(backup, 'notes.json', LIMITS.jsonBytes).catch(() => null);
   if (!saved) return null;
@@ -461,3 +543,16 @@ async function restoreBrokenNotes(dir: FsDir, o: FolderOptions): Promise<string 
 }
 
 export { ProtocolError };
+
+/** Takes back a folder #create made part way: only the files it writes, then each folder if that left it empty. */
+async function undoCreate(pdfDir: FsDir, name: string): Promise<void> {
+  const dir = await dirOrNull(pdfDir, name);
+  if (!dir) return;
+  const history = await dirOrNull(dir, 'history');
+  const round1 = history ? await dirOrNull(history, 'round-1') : null;
+  if (round1) await removeIfThere(round1, 'document.pdf');
+  if (history) await removeIfEmpty(history, 'round-1');
+  await removeIfEmpty(dir, 'history');
+  for (const f of ['notes.json', 'AGENT-INSTRUCTIONS.md', '.gitignore']) await removeIfThere(dir, f);
+  await removeIfEmpty(pdfDir, name);
+}

@@ -18,6 +18,11 @@ enum Check {
     /// check.json holds at most this many lines (PROTOCOL.md §13.2); the last then says how many more there were.
     static let maxLines = 1000
 
+    /// The most work one check spends on "Closest:" hints (SECURITY-2 §2): quote length × page length, in UTF-16 units,
+    /// taken in order for each quote not found. A quote that costs more than is left gets no hint; a later, cheaper one
+    /// still can. check.ts's CLOSEST_BUDGET is the same rule, so check.json and this stay identical.
+    static let closestBudget = 25_000_000
+
     static func run(_ document: String, paths: HeresayPaths = .standard, cwd: String = FileManager.default.currentDirectoryPath) -> Outcome {
         let review: Review
         do {
@@ -85,6 +90,7 @@ enum Check {
         // belongs to this round's PDF.
         let pages = text.flatMap { $0.pdfSha256 == notes.round.pdfSha256 ? PageTexts($0.pages.map(\.text)) : nil }
         let lineOf = Dictionary(doc.changes.compactMap { e in e.id.map { ($0, e.line) } }, uniquingKeysWith: { a, _ in a })
+        var closestLeft = closestBudget
         for c in snap.changes {
             guard let quote = c.quote, let page = c.page else { continue }
             let at = AgentProblem(line: lineOf[c.id] ?? nil, item: "change \(c.id)", message: "")
@@ -107,7 +113,13 @@ enum Check {
                 problems.append(with(at, "the quote occurs \(m.count) times on page \(page). Quote more words so it occurs once."))
             case .notFound(let others):
                 var msg = "quote not found on page \(page)."
-                if let near = pages.closestPassages(to: quote, page: page, count: 1).first { msg += " Closest: \"\(near)\"." }
+                let cost = quote.utf16.count * pages.text(page).utf16.count
+                var near: String?
+                if cost <= closestLeft {
+                    closestLeft -= cost
+                    near = pages.closestPassages(to: quote, page: page, count: 1).first
+                }
+                if let near { msg += " Closest: \"\(near)\"." }
                 if !others.isEmpty { msg += " It occurs on page \(others.map(String.init).joined(separator: ", "))." }
                 msg += " Copy the text from text.json exactly (not your source file)."
                 problems.append(with(at, msg))
@@ -183,7 +195,7 @@ enum Check {
     /// One line, safe for a terminal and for check.json: lines quote agent.json and the PDF, so control characters
     /// (an escape sequence, a line break, a tab) become spaces, and invisible format characters go.
     static func printable(_ line: String) -> String {
-        clean(line).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ")
+        clean(line).replacingOccurrences(of: "\n", with: " ", options: .literal).replacingOccurrences(of: "\t", with: " ", options: .literal)
     }
 
     static func with(_ p: AgentProblem, _ message: String) -> AgentProblem {

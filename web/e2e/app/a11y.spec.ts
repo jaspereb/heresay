@@ -130,13 +130,13 @@ test('review: the ⋯ menu by keyboard, Where are my notes?, Message copied', as
 
   await recordNote(page);
   await page.getByTestId('send').click();
-  await page.getByRole('dialog', { name: 'Connect an agent' }).getByTestId('connect-done').click();
+  await page.getByRole('dialog', { name: 'Connect your agent' }).getByTestId('connect-done').click();
   const copied = page.getByRole('dialog', { name: 'Message copied' });
   await expect(copied).toMatchAriaSnapshot(`
     - dialog "Message copied":
       - heading "Message copied" [level=2]
       - paragraph: Paste it into your agent (Ctrl+V) and press Enter. Replies will appear here.
-      - paragraph: "If your agent asks where the PDF is: in File Explorer, select it and press Ctrl+Shift+C to copy its full path."
+      - paragraph: "If your agent asks where the PDF is: in File Explorer, select it and press Ctrl+Shift+C to copy its full path (on Windows 10, Shift + right-click › Copy as path)."
       - button "Don't show again"
       - button "OK"
   `);

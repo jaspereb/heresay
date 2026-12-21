@@ -79,6 +79,8 @@ export interface HandleStore {
   review(key: string): Promise<ReviewRecord | null>;
   putReview(r: ReviewRecord): Promise<void>;   // keeps at most MAX_REVIEWS, dropping the oldest
   deleteReview(key: string): Promise<void>;
+  /** Drops an allowed folder; Forget calls it when no other review uses that folder (SECURITY-2 §7). */
+  deleteRoot(key: string): Promise<void>;
   meta(name: string): Promise<unknown>;
   setMeta(name: string, value: unknown): Promise<void>;
 }

@@ -262,12 +262,19 @@ export class BrowserHost implements Host {
     if ('need' in place) return place;
     const { root, pdfDir } = place;
     if (!(await this.#locks.takeKey(record.key))) return { need: 'busy' };
+    // The review id's lock too, before opening can change the folder (finish a round start, sweep swap files): another
+    // window may have the same review open under another record (BUGS-2 §7).
+    const known = (await BrowserFolder.peekReviewId(pdfDir, record.pdfName)) ?? record.reviewId;
+    if (known && !(await this.#locks.takeReviewId(known))) {
+      this.#locks.releaseAll();
+      return { need: 'busy' };
+    }
     const appName = `Heresay ${this.#env.version}`;
     let folder: BrowserFolder;
     try {
       folder = await BrowserFolder.open(pdfDir, record.pdfName, {
         appName, backups: this.#backups, identity: identityOf(root.key, record.path, folderNameFor(record.pdfName)),
-        now: this.#now, write: this.#env.write,
+        reviewId: record.reviewId, now: this.#now, write: this.#env.write,
       });
     } catch (e) {
       this.#locks.releaseAll();
@@ -276,7 +283,7 @@ export class BrowserHost implements Host {
       if (code === 'E_NOT_FOUND') return { need: 'missing' };
       throw e;
     }
-    if (!(await this.#locks.takeReviewId(folder.reviewId))) {
+    if (folder.reviewId !== known && !(await this.#locks.takeReviewId(folder.reviewId))) {
       this.#locks.releaseAll();
       return { need: 'busy' };
     }
@@ -393,7 +400,10 @@ export class BrowserHost implements Host {
     const open = this.#need();
     await this.#tracked(() => open.folder.write(name, json));
     this.#scheduleBackup();
-    if (name === 'notes') {
+    if (name === 'text') {
+      // Quotes are checked against text.json: "text.json is missing" and the quote lines change with it (BUGS-2 §6).
+      open.checker.request();
+    } else {
       // After a Send or Make next version (send.seq or send.next changed), the check reports the new step.
       const send = sendKey(json);
       if (send !== open.send) {
@@ -420,6 +430,8 @@ export class BrowserHost implements Host {
       open.agentSha = await this.#agentSha(open.folder);
       open.send = await this.#sendState(open.folder);
       await open.poller.resume();
+      // The poller starts again from the PDF as it is now, so a rebuild during the round start is reported here.
+      await this.#recheckPdf(open);
     }
     open.checker.forget();
     await open.checker.now();
@@ -444,6 +456,16 @@ export class BrowserHost implements Host {
           await open.poller.resync();
           open.agentSha = await this.#agentSha(open.folder);
           this.#emit('folderRestored', {});
+          await this.#recheckPdf(open);
+          open.checker.forget();
+          open.checker.request();
+        } else if (await open.folder.remake()) {
+          // No backup to restore from: the folder is made again with what doesn't come from the page, and the page
+          // writes notes.json (and text.json) from what it holds, as the Mac app ends up doing.
+          await open.poller.resync();
+          open.agentSha = await this.#agentSha(open.folder);
+          this.#emit('folderRestored', {});
+          await this.#recheckPdf(open);
           open.checker.forget();
           open.checker.request();
         }
@@ -473,6 +495,18 @@ export class BrowserHost implements Host {
       return bytes ? await sha256(bytes) : null;
     } catch {
       return 'unreadable';
+    }
+  }
+
+  /** Hashes the live PDF and reports it when it isn't this round's and hasn't been reported yet. */
+  async #recheckPdf(open: Open): Promise<void> {
+    const live = await this.#liveSha(open.folder);
+    if (live === null || live === open.folder.roundSha) {
+      open.reportedPdf = null;
+    } else if (live !== open.reportedPdf) {
+      open.reportedPdf = live;
+      this.#emit('pdfChanged', { sha256: live });
+      open.checker.request();
     }
   }
 
@@ -515,7 +549,7 @@ export class BrowserHost implements Host {
     if (this.#recording) throw fail('E_BUSY', 'already recording');
     if (open.folder.readOnly) throw fail('E_READ_ONLY', 'these notes are from a newer Heresay; update Heresay to change them');
     await this.#speechReady();
-    const track = await this.#audio.start(audioId, open.record.key);
+    const track = await this.#audio.start(audioId, open.folder.reviewId);
     this.#recording = audioId;
     try { this.#speech.listen(audioId, track); } catch (e) { this.#env.log(`speech: ${String(e)}`); }
   }
@@ -583,7 +617,7 @@ export class BrowserHost implements Host {
   async #recoverTakes(open: Open): Promise<void> {
     if (open.folder.readOnly) return;
     let takes: Awaited<ReturnType<AudioCapture['leftovers']>> = [];
-    try { takes = await this.#audio.leftovers(open.record.key); } catch (e) { this.#env.log(`recovery: ${String(e)}`); }
+    try { takes = await this.#audio.leftovers(open.folder.reviewId); } catch (e) { this.#env.log(`recovery: ${String(e)}`); }
     for (const take of takes) {
       try {
         const saved = await open.folder.hasAudio(take.audioId);
@@ -783,7 +817,14 @@ export class BrowserHost implements Host {
         const r = await this.#handles.review(key);
         return r ? this.#opening(r) : null;
       },
-      forget: async (key) => { await this.#handles.deleteReview(key); },
+      forget: async (key) => {
+        const record = await this.#handles.review(key);
+        await this.#handles.deleteReview(key);
+        // The allowed folder goes too when no other review uses it, so old grants don't pile up (SECURITY-2 §7).
+        if (!record) return;
+        if ((await this.#handles.reviews()).some(r => r.rootKey === record.rootKey)) return;
+        await this.#handles.deleteRoot(record.rootKey);
+      },
       needs: (o) => this.#needs(o),
       allow: async (o) => {
         const record = await this.#handles.review(o.key);

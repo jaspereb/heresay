@@ -126,17 +126,23 @@ extension ReviewFolder {
 /// `{{folderPath}}` inside single quotes on a shell line, so each `'` in them becomes `'\''`: a file name such as
 /// `$(rm -rf ~).pdf` stays a name when the agent runs the line. `{{pdfName}}` sits in a code span, so control
 /// characters (a line break could start new instructions) and backticks become spaces.
+///
+/// Every replacement here is `.literal`: it matches code units, not whole characters. Without it, a `'` or `` ` ``
+/// followed by a combining mark (U+0301) is one character that doesn't equal `'`, so it would slip through unescaped
+/// and a crafted folder name could run a command when the agent runs the check line.
 public enum AgentInstructions {
     public static func fill(_ template: String, pdfName: String, helperPath: String, folderPath: String) -> String {
-        template.replacingOccurrences(of: "{{pdfName}}", with: inline(pdfName))
-            .replacingOccurrences(of: "{{helperPath}}", with: shellSingleQuoted(oneLine(helperPath)))
-            .replacingOccurrences(of: "{{folderPath}}", with: shellSingleQuoted(oneLine(folderPath)))
+        template.replacingOccurrences(of: "{{pdfName}}", with: inline(pdfName), options: .literal)
+            .replacingOccurrences(of: "{{helperPath}}", with: shellSingleQuoted(oneLine(helperPath)), options: .literal)
+            .replacingOccurrences(of: "{{folderPath}}", with: shellSingleQuoted(oneLine(folderPath)), options: .literal)
     }
 
-    /// The inside of a single-quoted shell word: `'` becomes `'\''`.
-    public static func shellSingleQuoted(_ s: String) -> String { s.replacingOccurrences(of: "'", with: #"'\''"#) }
+    /// The inside of a single-quoted shell word: every `'` (even one a combining mark follows) becomes `'\''`.
+    public static func shellSingleQuoted(_ s: String) -> String {
+        s.replacingOccurrences(of: "'", with: #"'\''"#, options: .literal)
+    }
 
-    static func inline(_ s: String) -> String { oneLine(s).replacingOccurrences(of: "`", with: " ") }
+    static func inline(_ s: String) -> String { oneLine(s).replacingOccurrences(of: "`", with: " ", options: .literal) }
 
     /// Control, line and paragraph separators and format characters (bidi overrides, zero-width) become spaces, so a
     /// file name can't add a line of its own to the instructions. (A path changed this way makes the check line fail.)

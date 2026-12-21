@@ -25,8 +25,25 @@ export function framedScreen(): HTMLElement {
     h('div.actions', null, ext('./', BROWSER.openHeresay, 'btn primary'))));
 }
 
-/** Firefox, Safari, phones (SPEC-2 §5.2). */
+/** Firefox, Safari, phones (SPEC-2 §5.2), with this page's address to open in Edge or Chrome. */
 export function unsupportedScreen(mac: boolean): HTMLElement {
+  const address = location.origin + location.pathname;
+  const field = h('input.copy-field', { type: 'text', readonly: true, 'aria-label': 'Heresay’s address', 'data-testid': 'app-address', spellcheck: 'false' });
+  field.value = address;
+  field.addEventListener('focus', () => field.select());
+  const copy = h('button.btn', { type: 'button', 'data-testid': 'copy-link' }, BROWSER.copyLink);
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(address);
+      copy.textContent = BROWSER.linkCopied;
+      announce(BROWSER.linkCopied);
+      setTimeout(() => { copy.textContent = BROWSER.copyLink; }, 1500);
+    } catch {
+      // The browser said no: select it, for Ctrl+C.
+      field.focus();
+      field.select();
+    }
+  });
   return h('main.start', { 'aria-labelledby': 'unsupported-title' }, h('div.start-card', null,
     markIcon(64),
     h('h1#unsupported-title.unsupported', null, BROWSER.unsupportedTitle),
@@ -34,7 +51,8 @@ export function unsupportedScreen(mac: boolean): HTMLElement {
     h('div.actions', null,
       h('a.btn.primary', { href: SITE.demo }, BROWSER.tryDemo),
       mac ? h('a.btn', { href: DOWNLOAD_MAC }, BROWSER.downloadMac) : null,
-      h('a.btn', { href: SITE.windows }, BROWSER.howToInstall))));
+      h('a.btn', { href: SITE.windows }, BROWSER.howToInstall)),
+    h('div.open-in', null, h('p', null, BROWSER.openThisIn), h('div.row', null, field, copy))));
 }
 
 /** Runs the browser app in this page: a review when the address names one the browser lets Heresay open, else the
@@ -123,8 +141,8 @@ class StartScreen {
         h('button.btn.primary', { type: 'button', 'data-testid': 'open-pdf', 'aria-keyshortcuts': keys.mac ? 'Meta+O' : 'Control+O', title: `${COPY.openPdf} (${keys.open})`, onclick: () => void this.pick() }, COPY.openPdf),
         h('button.btn', { type: 'button', 'data-testid': 'open-sample', onclick: () => this.sampleSheet() }, COPY.openSample)),
       this.zone,
-      this.recentBox,
       this.installBox,
+      this.recentBox,
       h('footer.start-foot', null,
         h('p', null, BROWSER.footer),
         h('p.links', null, h('span', null, `Version ${opts.version}`), ' · ', ext(SITE.licences, BROWSER.licences), ' · ', ext(SITE.privacy, BROWSER.privacy))));
@@ -219,7 +237,7 @@ class StartScreen {
     });
     const el = h('div.allow-card', { role: 'group', 'aria-label': BROWSER.allowCard(folder), 'data-testid': 'allow-card' },
       icon('folder', 'lead'),
-      h('div.msg', null, h('div', null, BROWSER.allowCard(folder)), this.installed ? null : h('div.hint', null, BROWSER.allowHint)),
+      h('div.msg', null, h('div', null, ...keepWhole(BROWSER.allowCard(folder), `"${folder}"`)), this.installed ? null : h('div.hint', null, BROWSER.allowHint)),
       h('div.acts', null, allowBtn, h('button.btn.small', { type: 'button', onclick: close }, COPY.notNow)));
     el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
     this.cards.set(folder, { opening: o, el });
@@ -284,6 +302,8 @@ class StartScreen {
     if (li.classList.contains('missing')) return;
     li.classList.add('missing');
     li.querySelector('.recent-open')?.setAttribute('aria-disabled', 'true');
+    // [Remove] says the same as ✕, so ✕ goes while it shows.
+    li.querySelector<HTMLElement>('.recent-x')?.setAttribute('hidden', '');
     li.append(h('div.recent-missing', { role: 'status' }, icon('alert', 'xs'), h('span', null, BROWSER.missing(o.pdfName)),
       h('span.acts', null,
         h('button.btn.small', { type: 'button', onclick: () => void this.pick() }, COPY.openPdf),
@@ -414,4 +434,10 @@ export function folderSheet(files: BrowserFiles, o: Opening, openPdf: () => void
       show('first');
     },
   });
+}
+
+/** `text` with `part` in a span that doesn't wrap (a folder name such as "my-project" breaks at its hyphen otherwise). */
+function keepWhole(text: string, part: string): (string | HTMLElement)[] {
+  const i = text.indexOf(part);
+  return i < 0 ? [text] : [text.slice(0, i), h('span.nowrap', null, part), text.slice(i + part.length)];
 }

@@ -24,8 +24,11 @@ export class Toolbar {
   private pillLabel: HTMLElement;
   private sideBtn: HTMLButtonElement;
   private center: HTMLElement;
+  private connectLabel: string;
 
-  constructor(act: ToolbarActions, opts: { mac: boolean }) {
+  /** `connect`: the pill's words with no agent chosen (the browser app's "Connect your agent"). */
+  constructor(act: ToolbarActions, opts: { mac: boolean; connect?: string }) {
+    this.connectLabel = opts.connect ?? COPY.connectAnAgent;
     this.name = h('span.name', { 'data-testid': 'doc-name' });
     this.sub = h('span.sub', { 'data-testid': 'doc-sub' });
     this.zoomVal = h('span.val', { 'aria-live': 'off' }, '100%');
@@ -67,9 +70,9 @@ export class Toolbar {
   }
 
   setAgent(name: string | null, state: 'none' | 'connected' | 'waiting' | 'static'): void {
-    this.pillLabel.textContent = name ?? COPY.connectAnAgent;
+    this.pillLabel.textContent = name ?? this.connectLabel;
     this.pill.className = `agent-pill ${state}`;
-    this.pill.setAttribute('aria-label', name ? `Agent: ${name}${state === 'waiting' ? ', working' : ''}. Connect an agent.` : COPY.connectAnAgent);
+    this.pill.setAttribute('aria-label', name ? `Agent: ${name}${state === 'waiting' ? ', working' : ''}. ${this.connectLabel}.` : this.connectLabel);
     if (state === 'static') this.pill.tabIndex = -1;
   }
 

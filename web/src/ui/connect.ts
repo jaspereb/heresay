@@ -7,6 +7,7 @@ import { icon } from './icons.ts';
 import { BROWSER, COPY } from './copy.ts';
 import { openSheet } from './overlay.ts';
 import { announce } from './feedback.ts';
+import { keys } from './keys.ts';
 
 export type AgentTab = 'desktop' | 'code' | 'mcp' | 'files' | 'codex';
 export const TAB_NAMES: Record<AgentTab, string> = { desktop: 'Claude Desktop', code: 'Claude Code', mcp: 'Other MCP agents', files: 'Any agent that reads files', codex: 'Codex' };
@@ -40,7 +41,7 @@ export async function openConnect(host: Host, opts: { claudeDesktopInstalled: bo
   let manual = false;
   return new Promise((resolve) => {
     openSheet({
-      label: COPY.connectTitle,
+      label: browser ? BROWSER.connect : COPY.connectTitle,
       onClose: () => resolve({ tab, done }),
       initialFocus: '.tabs [aria-selected="true"]',
       build: (sheet, close) => {
@@ -88,15 +89,17 @@ export async function openConnect(host: Host, opts: { claudeDesktopInstalled: bo
         const ic = (text: string) => h('span.inline-code', null, text);
         const browserPanel = (): HTMLElement[] => {
           const paste = step(2, t(BROWSER.pasteStep[0], h('b', null, BROWSER.pasteStep[1]), BROWSER.pasteStep[2]));
+          // How to open a terminal in a folder, on Windows (most people never have).
+          const here = keys.mac ? null : h('p.connect-note', { 'data-testid': 'terminal-here' }, BROWSER.terminalHere);
           if (tab === 'code') {
             const [a, cmd, b] = BROWSER.codeSteps;
             const [w1, path, w2] = BROWSER.codeWindows;
-            return [h('ol.steps', null, step(1, t(a, ic(cmd), b)), paste),
+            return [h('ol.steps', null, step(1, t(a, ic(cmd), b), here), paste),
               h('div.sheet-b', null, h('p.connect-note', null, w1, ic(path), w2))];
           }
           if (tab === 'codex') {
             const [a, cmd, b] = BROWSER.codexSteps;
-            return [h('ol.steps', null, step(1, t(a, ic(cmd), b, h('span.tag-note', null, BROWSER.notYetTested))), paste)];
+            return [h('ol.steps', null, step(1, t(a, ic(cmd), b, h('span.tag-note', null, BROWSER.notYetTested)), here), paste)];
           }
           return [h('ol.steps', null, step(1, t(BROWSER.filesNoSetup)))];
         };
@@ -154,7 +157,7 @@ export async function openConnect(host: Host, opts: { claudeDesktopInstalled: bo
           return out;
         };
         sheet.append(
-          h('div.sheet-h', null, h('h2', null, COPY.connectTitle),
+          h('div.sheet-h', null, h('h2', null, browser ? BROWSER.connect : COPY.connectTitle),
             h('p', null, 'Heresay keeps your notes in a folder next to the PDF. Your agent reads them there and writes back its changes and answers. Set this up once.')),
           tabs, body,
           h('div.sheet-f.bordered', null, icon('lock'), h('span.fine', null, COPY.connectFooter), h('span.grow'),

@@ -208,7 +208,9 @@ async function buildTestApp() {
   built.push(`${BUILD.testOut} (${count} files)`);
 }
 
-/** app.js (+ app.css), sw.js and poll-worker.js, PDF.js, the manifest, icons and sample, index.html and app-files.json. */
+/** app.js (+ app.css), poll-worker.js, PDF.js, the manifest, icons and sample, index.html, then sw.js with every one of
+ *  those files' SHA-256 built in (the service worker serves only bytes with those hashes), and app-files.json, the same
+ *  list for people and the release check. */
 async function appBundle(entry, out, { test }) {
   for (const f of [entry, BUILD.serviceWorker, BUILD.pollWorker, BUILD.manifest, BUILD.icons]) {
     const p = isAbsolute(f) ? f : join(root, f);
@@ -224,16 +226,11 @@ async function appBundle(entry, out, { test }) {
       ...common, format: 'esm', plugins: [pdfjsExternal], outdir: out, entryNames: '[name]',
       entryPoints: { app: entry, 'app-css': join(root, 'web', 'src', 'styles', 'app.css') },
     }),
-    // The two workers are classic scripts: no import or export, scope ./ for the service worker.
-    await esbuild.build({ ...common, format: 'iife', entryPoints: [join(root, BUILD.serviceWorker)], outfile: join(out, 'sw.js') }),
+    // The two workers are classic scripts: no import or export, scope ./ for the service worker (built last, below).
     await esbuild.build({ ...common, format: 'iife', entryPoints: [join(root, BUILD.pollWorker)], outfile: join(out, 'poll-worker.js') }),
   ];
   cpSync(join(out, 'app-css.css'), join(out, 'app.css'));
   rmSync(join(out, 'app-css.css'));
-  // What went into each bundle: test code only ever into the test app (ARCH-2 §16.1).
-  const testCode = results.flatMap((r) => Object.keys(r.metafile.inputs))
-    .filter((f) => f.split(/[\\/]/).join('/').startsWith('web/test/') || f.endsWith(BUILD.testEntry.split('/').pop()));
-  if (!test && testCode.length) throw new Error(`build-web: test code in ${relative(root, out)}: ${testCode.join(', ')}`);
 
   copyPdfjs(out);
   cpSync(join(root, BUILD.manifest), join(out, 'manifest.webmanifest'));
@@ -241,7 +238,16 @@ async function appBundle(entry, out, { test }) {
   mkdirSync(join(out, 'sample'), { recursive: true });
   cpSync(join(root, 'samples', 'riverbend', 'v1.pdf'), join(out, 'sample', 'riverbend.pdf'));
   writeFileSync(join(out, 'index.html'), appPage());
-  writeAppFiles(out);
+  const files = appFileHashes(out);
+  results.push(await esbuild.build({
+    ...common, format: 'iife', entryPoints: [join(root, BUILD.serviceWorker)], outfile: join(out, 'sw.js'),
+    define: { ...common.define, __HERESAY_APP_FILES__: JSON.stringify(files) },
+  }));
+  // What went into each bundle: test code only ever into the test app (ARCH-2 §16.1).
+  const testCode = results.flatMap((r) => Object.keys(r.metafile.inputs))
+    .filter((f) => f.split(/[\\/]/).join('/').startsWith('web/test/') || f.endsWith(BUILD.testEntry.split('/').pop()));
+  if (!test && testCode.length) throw new Error(`build-web: test code in ${relative(root, out)}: ${testCode.join(', ')}`);
+  writeAppFiles(out, files);
 }
 
 /** web/index.html with the CSP first in <head>, then the referrer rule, manifest, icon, colour and description. */
@@ -260,9 +266,10 @@ function appPage() {
 }
 
 /** app-files.json: `{"version", "files": {path: sha256}}` for every file of the app except sw.js and the list itself,
- *  paths relative to the app folder. The service worker caches exactly these (ARCH-2 §12.3). */
-function writeAppFiles(out) {
-  writeFileSync(join(out, BUILD.fileList), JSON.stringify({ version: pkg.version, files: appFileHashes(out) }, null, 1) + '\n');
+ *  paths relative to the app folder. The service worker caches exactly these (ARCH-2 §12.3); its own copy of the list is
+ *  built into sw.js. */
+function writeAppFiles(out, files) {
+  writeFileSync(join(out, BUILD.fileList), JSON.stringify({ version: pkg.version, files }, null, 1) + '\n');
 }
 function appFileHashes(out) {
   const files = {};
@@ -302,6 +309,12 @@ function checkApp(out, { test }) {
   if (typeof list.version !== 'string' || JSON.stringify(list.files) !== JSON.stringify(actual)) {
     fail(`${BUILD.fileList} doesn't match the files (rebuild it)`);
   }
+  // The service worker matches request paths as they are, so names stay plain (no percent-encoding, no "." or "..").
+  const plain = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+  for (const f of Object.keys(actual)) if (!plain.test(f) || f.split('/').some((p) => p === '.' || p === '..')) fail(`${f}: not a plain file name`);
+  // sw.js holds the same hashes, so it serves exactly these files' bytes. (Every 64-hex string in it is one of them.)
+  const builtIn = (readFileSync(join(out, 'sw.js'), 'utf8').match(/\b[0-9a-f]{64}\b/g) ?? []).sort();
+  if (JSON.stringify(builtIn) !== JSON.stringify(Object.values(actual).sort())) fail(`sw.js doesn't hold ${BUILD.fileList}'s hashes (rebuild it)`);
   for (const f of ['index.html', 'app.js', 'app.css', 'poll-worker.js', 'manifest.webmanifest', 'sample/riverbend.pdf', 'pdfjs/pdf.min.mjs']) {
     if (!(f in actual)) fail(`${f} is missing`);
   }

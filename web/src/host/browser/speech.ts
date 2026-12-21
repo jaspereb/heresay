@@ -11,7 +11,7 @@
 import type { SpeechStatus } from '../host.ts';
 import type { AudioExt, Speech, SpeechResult } from './contracts.ts';
 import { SPEECH_INSTALL_POLL_MS } from './names.ts';
-import { SILENCE_DBFS, within } from './audio.ts';
+import { loudness, within } from './audio.ts';
 
 const INSTALL_GIVE_UP_MS = 30 * 60_000;
 const FINISH_WAIT_MS = 5000;
@@ -92,20 +92,6 @@ export function listenOn(r: Recognizer, track: MediaStreamTrack | null | undefin
   if (r.processLocally !== true) throw new Error('E_UNSUPPORTED: speech must stay on this computer');
   if (!track || track.kind !== 'audio' || track.readyState !== 'live') throw new Error('E_UNSUPPORTED: no live audio track');
   r.start(track);
-}
-
-/** Was any 100 ms of this audio louder than the silence line (the recorder's rule)? */
-export function hasSound(b: PlayBuffer): boolean {
-  if (b.duration <= 0) return false;
-  const data = b.getChannelData(0);
-  const win = Math.max(1, Math.round(b.sampleRate / 10));
-  for (let i = 0; i < data.length; i += win) {
-    let sum = 0;
-    const end = Math.min(data.length, i + win);
-    for (let j = i; j < end; j++) sum += data[j]! * data[j]!;
-    if (10 * Math.log10(sum / (end - i) || 1e-16) > SILENCE_DBFS) return true;
-  }
-  return false;
 }
 
 const cleanText = (parts: readonly string[]): string | null => {
@@ -388,7 +374,7 @@ class BrowserSpeech implements Speech {
       void ac.resume().catch(() => {});
       let buffer: PlayBuffer;
       try { buffer = await ac.decodeAudioData(bytes.slice().buffer); } catch { return { text: null, locale: this.#locale(), error: 'failed' }; }
-      const heard = hasSound(buffer);
+      const heard = loudness(buffer).heard;
       const dest = ac.createMediaStreamDestination();
       const source = ac.createBufferSource();
       source.buffer = buffer;

@@ -223,3 +223,34 @@ test('Make version with undecided changes asks first', async ({ page }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Make version 2' }).click();
   await expect(page.getByTestId('waiting')).toContainText('Waiting for version 2');
 });
+
+/** Makes the page think it runs on Windows or a Mac (the demo chooses its keys and links from navigator.platform). */
+async function onPlatform(page: import('@playwright/test').Page, platform: 'Win32' | 'MacIntel'): Promise<void> {
+  await page.addInitScript((p) => {
+    Object.defineProperty(Navigator.prototype, 'platform', { get: () => p, configurable: true });
+    Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined, configurable: true });
+  }, platform);
+}
+
+test('on Windows the demo offers the browser app and shows Ctrl keys', async ({ page }) => {
+  await onPlatform(page, 'Win32');
+  await openDemo(page);
+  const strip = page.getByRole('note', { name: 'About this demo' });
+  await expect(strip.getByRole('link', { name: 'Open in Edge or Chrome' })).toHaveAttribute('href', '../app/');
+  await expect(strip.getByRole('link', { name: 'Download for Mac' })).toBeVisible();
+  await expect(page.getByTestId('send').locator('kbd')).toHaveText('Ctrl+Enter');
+  await expect(page.getByTestId('send')).toHaveAttribute('aria-keyshortcuts', 'Control+Enter');
+  // Shift+N, as the label says (Ctrl+Shift+N is a private window in Chrome and Edge).
+  await page.locator('body').focus();
+  await page.keyboard.press('Shift+N');
+  await expect(page.getByTestId('note-text')).toBeFocused();
+});
+
+test('on a Mac the demo is as in 1.0: ⌘ keys and only Download for Mac', async ({ page }) => {
+  await onPlatform(page, 'MacIntel');
+  await openDemo(page);
+  const strip = page.getByRole('note', { name: 'About this demo' });
+  await expect(strip.getByRole('link', { name: 'Download for Mac' })).toBeVisible();
+  await expect(strip.getByRole('link', { name: 'Open in Edge or Chrome' })).toHaveCount(0);
+  await expect(page.getByTestId('send').locator('kbd')).toHaveText('⌘↩');
+});

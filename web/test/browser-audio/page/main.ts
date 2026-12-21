@@ -1,7 +1,8 @@
 // The browser-audio test page: the real AudioCapture and Speech on Chromium's fake microphone, driven from
 // capture.spec.ts through window.harness. Counts every getUserMedia call, so a test can see that one take opens the
 // microphone once and that speech never opens it.
-import { createAudioCapture, type RecorderClass } from '../../../src/host/browser/audio.ts';
+import { createAudioCapture, type MeterContext, type RecorderClass } from '../../../src/host/browser/audio.ts';
+import { idbHandleStore } from '../../../src/host/browser/handles.ts';
 import { createSpeech, type RecognizerClass } from '../../../src/host/browser/speech.ts';
 import { idbTakeStore, openAppDb } from '../../../src/host/browser/takes.ts';
 import type { AudioCapture } from '../../../src/host/browser/contracts.ts';
@@ -36,11 +37,22 @@ let n = 0;
 const newId = () => `a-test${String(++n).padStart(4, '0')}`;
 const kept: AudioCapture[] = []; // abandoned takes stay referenced until the page closes
 
-interface TakeOptions { ms: number; capMs?: number; webm?: boolean; unplugAfter?: number; fake?: boolean }
+/** A level meter that only ever reads silence: what a hidden window's slowed timer can see when every sample it
+ *  takes falls in a pause (BUGS-2 finding 9). */
+class DeafMeter implements MeterContext {
+  readonly state = 'running';
+  async resume(): Promise<void> {}
+  async close(): Promise<void> {}
+  createMediaStreamSource() { return { connect: () => undefined, disconnect: () => {} }; }
+  createAnalyser() { return { fftSize: 2048, getFloatTimeDomainData: (a: Float32Array<ArrayBuffer>) => { a.fill(0); } }; }
+}
+
+interface TakeOptions { ms: number; capMs?: number; webm?: boolean; unplugAfter?: number; fake?: boolean; deafMeter?: boolean }
 
 async function take(o: TakeOptions) {
   const audio = o.fake ? fakeAudio({ capMs: o.capMs })
-    : createAudioCapture({ capMs: o.capMs, Recorder: o.webm ? (NoAac as unknown as RecorderClass) : undefined });
+    : createAudioCapture({ capMs: o.capMs, Recorder: o.webm ? (NoAac as unknown as RecorderClass) : undefined,
+      AudioContext: o.deafMeter ? DeafMeter : undefined });
   const levels: { dbfs: number; device?: string }[] = [];
   const ended: string[] = [];
   audio.onLevel((dbfs, device) => levels.push({ dbfs, device }));
@@ -105,6 +117,28 @@ async function dbShape() {
 
 /** What the real recogniser did: each start() with what it was given, and each event. */
 const heard: string[] = [];
+
+/** Another window deletes the app's database (the site's data cleared) while this one holds connections to it:
+ *  both stores let go, the delete goes through, and both work again on their next use (BUGS-2 finding 11). */
+async function dbDeletedElsewhere() {
+  const takes = idbTakeStore();
+  const handles = idbHandleStore();
+  const chunk = (n: number) => ({ reviewKey: 'h-review09', mime: 'audio/mp4;codecs=mp4a.40.2', blob: new Blob([`c${n}`]),
+    startedAt: Date.now(), at: 1000, peakDbfs: -6, heard: true });
+  await takes.put('a-dbtest01', 0, chunk(0));
+  await handles.setMeta('dbtest', 1);
+  const deleted = await new Promise<string>((resolve) => {
+    const req = indexedDB.deleteDatabase('heresay-app');
+    req.onsuccess = () => resolve('deleted');
+    req.onerror = () => resolve(`error ${req.error?.name}`);
+    req.onblocked = () => resolve('blocked'); // a connection that didn't let go
+  });
+  const after: string[] = [];
+  try { await takes.put('a-dbtest01', 1, chunk(1)); after.push('put ok'); } catch (e) { after.push(`put ${String(e)}`); }
+  try { after.push(`meta ${String(await handles.meta('dbtest'))}`); } catch (e) { after.push(`meta ${String(e)}`); }
+  const left = (await takes.all()).map((c) => `${c.audioId}#${c.seq}`);
+  return { deleted, after, left };
+}
 
 /** The browser's recogniser, or one that claims its speech pack is installed, so the real start(track) runs. */
 function recognizer(forceReady: boolean): RecognizerClass | undefined {
@@ -171,7 +205,7 @@ async function fakeDenied(): Promise<string> {
   try { await fakeAudio({ denied: true }).start(newId(), 'reviewkey004'); return 'started'; } catch (e) { return String(e instanceof Error ? e.message : e); }
 }
 
-const harness = { take, abandon, recover, dbShape, speechStatus, speechOnTake, speechOnFile, fakeDenied,
+const harness = { take, abandon, recover, dbShape, dbDeletedElsewhere, speechStatus, speechOnTake, speechOnFile, fakeDenied,
   canAac: () => MediaRecorder.isTypeSupported('audio/mp4;codecs=mp4a.40.2') };
 declare global { interface Window { harness: typeof harness; activated: boolean } }
 window.harness = harness;

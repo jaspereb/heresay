@@ -113,7 +113,7 @@ for (const { path, h1 } of PAGES) {
 
 test('the landing page links to the demo, the download and the install guide', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('link', { name: 'Try it in your browser' })).toHaveAttribute('href', 'demo/');
+  await expect(page.getByRole('link', { name: 'Try the demo' })).toHaveAttribute('href', 'demo/');
   const downloads = page.getByRole('link', { name: 'Download for Mac' });
   await expect(downloads.first()).toHaveAttribute('href', DOWNLOAD);
   // No release information at build time: the page still reads well.

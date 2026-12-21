@@ -20,6 +20,9 @@ export interface SidebarCtx {
   demo: boolean;
   /** The browser app: its own words for a recording that gave no text (SPEC-2 §5.9). */
   browser: boolean;
+  /** The browser's speech pack is still to download, or downloading: a take that got no words is waiting for it, and
+   *  shows "Transcribing…" rather than failed (SPEC-2 §4.10.4). */
+  speechPending: boolean;
   canPlay: (v: NoteView) => boolean;
   agentName: string | null;
   waiting: { text: string; nudge: boolean; kind: 'answer' | 'apply' } | null;
@@ -127,18 +130,23 @@ export class Sidebar {
     const key = JSON.stringify([replies, state.counts.total, state.counts.needsYou, state.counts.done, pos, state.undecided]);
     if (key === this.headKey) return;
     this.headKey = key;
-    const more = h('button.icon-btn', { type: 'button', 'aria-label': 'More', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('more'));
-    more.addEventListener('click', () => openMenu(more, this.act.headerMenu(), 'Notes'));
+    // The browser app has one ⋯, in the toolbar, holding these items and more (SPEC-2 §4.9).
+    const more: HTMLElement[] = [];
+    if (!ctx.browser) {
+      const btn = h('button.icon-btn', { type: 'button', 'aria-label': 'More', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('more'));
+      btn.addEventListener('click', () => openMenu(btn, this.act.headerMenu(), 'Notes'));
+      more.push(btn);
+    }
     const title = h('div.sb-title');
     if (!replies) {
       // No chip at 0: the list says "No notes yet" (D11).
       title.append(h('h2', null, 'Notes'));
       if (state.counts.total) title.append(h('span.count', { 'aria-label': plural(state.counts.total, 'note') }, String(state.counts.total)));
-      title.append(h('span.grow'), more);
+      title.append(h('span.grow'), ...more);
       this.head.replaceChildren(title);
       return;
     }
-    title.append(h('h2', { 'data-testid': 'review-counts' }, reviewCounts(state.counts.needsYou, state.counts.done)), h('span.grow'), more);
+    title.append(h('h2', { 'data-testid': 'review-counts' }, reviewCounts(state.counts.needsYou, state.counts.done)), h('span.grow'), ...more);
     const bar = h('div.review-bar');
     if (pos.total > 0 && pos.index === 0) {
       // Nothing selected yet: one button that does what J does (D7).
@@ -349,15 +357,20 @@ class Row {
     if (badge) this.num.append(h(`span.badge.${badge.tone}`, null, badge.text));
     // two lines of text
     const t = v.note.transcript.text.trim();
+    const forWords = awaitsWords(v, ctx);
+    // Placed for recording, but the recorder hasn't started (the microphone primer is up): nothing is recording yet.
+    const unstarted = notStarted(v, ctx);
     this.text.className = `row-text${t ? '' : ' placeholder'}`;
-    this.text.textContent = t || (isRec ? COPY.recording : v.note.transcript.state === 'pending' && v.note.audio ? COPY.transcribing : v.note.audio?.silent ? COPY.didntHear : COPY.notePlaceholder);
+    this.text.textContent = t || (isRec ? COPY.recording : unstarted ? COPY.notePlaceholder : (v.note.transcript.state === 'pending' || forWords) && v.note.audio ? COPY.transcribing : v.note.audio?.silent ? COPY.didntHear : COPY.notePlaceholder);
     // status word and ▶ length
     const word = isRec && ctx.recording!.startedAt === null ? { text: COPY.waitingForMic, tone: 'grey' as const }
+      : unstarted ? { text: COPY.status.draft, tone: 'blue' as const }
+      : forWords && v.status === 'draft' && !v.recording ? { text: COPY.transcribing, tone: 'grey' as const }
       : statusWord(v, Date.now(), isRec ? ctx.recording!.startedAt : null);
     const metaParts: (HTMLElement | string)[] = [h(`span.st.${word.tone}`, { 'data-testid': 'status' }, h('i'), word.text)];
     if (v.note.anchorStale) metaParts.push(h('span.st.amber', null, COPY.checkPosition));
     metaParts.push(h('span.grow'));
-    if (v.note.audio && !isRec) metaParts.push(h('span.dur', null, playIcon(), formatDuration(v.note.audio.durationMs)));
+    if (v.note.audio && !isRec && !unstarted) metaParts.push(h('span.dur', null, playIcon(), formatDuration(v.note.audio.durationMs)));
     this.meta.replaceChildren(...metaParts);
     if (open) this.renderBody(v, state, ctx); else this.closeBody();
   }
@@ -400,20 +413,22 @@ class Row {
     }
     this.textarea!.setAttribute('aria-label', `Note ${v.number} text`);
     const recNow = ctx.recording?.noteId === v.id;
-    this.textarea!.placeholder = recNow ? 'Words appear when you stop.' : v.note.transcript.state === 'pending' && v.note.audio ? COPY.transcribing : COPY.notePlaceholder;
+    this.textarea!.placeholder = recNow ? 'Words appear when you stop.' : notStarted(v, ctx) ? COPY.notePlaceholder
+      : (v.note.transcript.state === 'pending' || awaitsWords(v, ctx)) && v.note.audio ? COPY.transcribing : COPY.notePlaceholder;
     requestAnimationFrame(() => { if (this.textarea) autosize(this.textarea); });
 
     const isRec = ctx.recording?.noteId === v.id;
-    const toolsKey = JSON.stringify([v.note.audio?.id, v.note.audio?.durationMs, ctx.playing === v.id, isRec, ctx.canRecord, ctx.canPlay(v), v.note.transcript.text.length > 0]);
+    const unstarted = notStarted(v, ctx);
+    const toolsKey = JSON.stringify([v.note.audio?.id, v.note.audio?.durationMs, ctx.playing === v.id, isRec, unstarted, ctx.canRecord, ctx.canPlay(v), v.note.transcript.text.length > 0]);
     if (toolsKey !== this.keys.tools) {
       this.keys.tools = toolsKey;
       const parts: HTMLElement[] = [];
-      if (ctx.canPlay(v) && !isRec) {
+      if (ctx.canPlay(v) && !isRec && !unstarted) {
         const playing = ctx.playing === v.id;
         parts.push(h(`button.chip-btn${playing ? '.playing' : ''}`, { type: 'button', 'aria-label': playing ? 'Stop' : `${COPY.play} (P)`, title: 'P', onclick: () => this.act.play(v.id) },
           playing ? pauseIcon() : playIcon(), v.note.audio ? formatDuration(v.note.audio.durationMs) : COPY.play));
       }
-      if (ctx.canRecord && !isRec) parts.push(h('button.chip-btn', { type: 'button', title: 'V', onclick: () => this.act.reRecord(v.id) }, icon('mic', 'sm'), COPY.reRecord));
+      if (ctx.canRecord && !isRec && !unstarted) parts.push(h('button.chip-btn', { type: 'button', title: 'V', onclick: () => this.act.reRecord(v.id) }, icon('mic', 'sm'), COPY.reRecord));
       const more = h('button.icon-btn.row-more', { type: 'button', 'aria-label': `More for note ${v.number}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('more'));
       more.addEventListener('click', () => {
         const items: MenuItem[] = [];
@@ -429,7 +444,8 @@ class Row {
     }
 
     const silent = !!v.note.audio?.silent && !v.note.transcript.text.trim();
-    const failed = v.note.transcript.state === 'failed' && !v.note.transcript.text.trim();
+    // Waiting for the speech pack isn't a failure: the words come when it arrives.
+    const failed = v.note.transcript.state === 'failed' && !v.note.transcript.text.trim() && !awaitsWords(v, ctx);
     const warnsKey = JSON.stringify([silent, failed, v.note.anchorStale, isRec, ctx.canRecord, ctx.browser]);
     if (warnsKey !== this.keys.warns) {
       this.keys.warns = warnsKey;
@@ -451,7 +467,7 @@ class Row {
       this.warns!.replaceChildren(...w);
     }
 
-    const tKey = JSON.stringify([v.thread.map(threadKey), v.note.earlier, ctx.selection.changeId, ctx.agentName, v.note.sentRev, state.round, ctx.playing]);
+    const tKey = JSON.stringify([v.thread.map(threadKey), v.note.earlier, ctx.selection.changeId, ctx.agentName, v.note.sentRev, state.round, ctx.playing, ctx.speechPending]);
     if (tKey !== this.keys.thread) {
       this.keys.thread = tKey;
       this.thread!.replaceChildren(...this.buildThread(v, state, ctx));
@@ -520,7 +536,7 @@ class Row {
           who.append(h('span', { style: 'margin-left:auto;color:var(--blue-text);font-weight:500' }, COPY.status.draft));
           who.append(h('button.icon-btn', { type: 'button', 'aria-label': 'Remove reply', style: 'width:22px;height:22px', onclick: () => this.act.removeReply(v.id, t.reply.id) }, icon('x', 'xs')));
         }
-        const pending = t.reply.state === 'pending';
+        const pending = t.reply.state === 'pending' || (ctx.speechPending && t.reply.state === 'failed' && !!t.reply.audio);
         out.push(h('div.msg', { 'data-kind': 'reply' }, who, h('div.body', null, pending && !t.reply.text ? COPY.transcribing : t.reply.text)));
       } else if (t.kind === 'change') {
         out.push(this.changeEl(t.change, ctx));
@@ -606,4 +622,15 @@ function threadKey(t: ThreadItem): string {
 function autosize(t: HTMLTextAreaElement): void {
   t.style.height = 'auto';
   t.style.height = `${t.scrollHeight}px`;
+}
+
+/** A take that got no words because the browser's speech pack hasn't arrived: it gets them when it does. */
+function awaitsWords(v: NoteView, ctx: SidebarCtx): boolean {
+  return ctx.speechPending && v.note.transcript.state === 'failed' && !v.note.transcript.edited && !v.note.transcript.text.trim()
+    && !!v.note.audio && !v.note.audio.silent;
+}
+
+/** A note placed for recording whose take hasn't started: the microphone primer is still up. */
+function notStarted(v: NoteView, ctx: SidebarCtx): boolean {
+  return !!v.recording && ctx.recording?.noteId !== v.id;
 }

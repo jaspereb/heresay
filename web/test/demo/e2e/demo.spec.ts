@@ -125,7 +125,12 @@ test('the 60-second demo script runs end to end', async ({ page, baseURL }) => {
   await expect(end).toBeVisible({ timeout: 5_000 });
   await expect(end.getByRole('link', { name: 'Download for Mac' })).toHaveAttribute('href', DOWNLOAD);
   await expect(end.getByRole('link', { name: 'Open in Edge or Chrome' })).toHaveAttribute('href', '../app/');
-  await expect(end.getByRole('link', { name: 'Connect your agent' })).toHaveAttribute('href', '../install/#connect');
+  // The Mac's connect help on a Mac, the browser app's on Windows and Linux.
+  const mac = await page.evaluate(() => {
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+    return /mac/i.test(nav.userAgentData?.platform || nav.platform);
+  });
+  await expect(end.getByRole('link', { name: 'Connect your agent' })).toHaveAttribute('href', mac ? '../install/#connect' : '../windows/#connect');
   expect(Date.now() - started).toBeLessThan(60_000);
 
   expectSameOrigin(requests, baseURL!);

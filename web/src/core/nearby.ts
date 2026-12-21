@@ -113,7 +113,7 @@ function rowCells(page: PageItems, band: TextItemBox[]): { text: string; start: 
   const text = cells.map(([s, e]) => page.text.slice(s, e).trim()).filter(Boolean).join(' | ');
   const start = Math.min(...band.map(i => i.start));
   const end = Math.max(...band.map(i => i.end));
-  return { text: text.slice(0, LIMITS.sentenceContext), start, end };
+  return { text: text.slice(0, noSplitEnd(text, LIMITS.sentenceContext)), start, end };
 }
 
 let sentenceSegmenter: Intl.Segmenter | null = null;

@@ -21,10 +21,17 @@ export class JSONParseError extends Error {
 }
 
 /** A parsed document and the line where each value starts, by path: "" for the root, "/changes/2" for an array item,
- *  "/changes/2/quote" for a member. Only the first four levels below the root are recorded. */
+ *  "/changes/2/quote" for a member. Only the first LINE_DEPTH levels below the root are recorded, only paths of up to
+ *  LINE_PATH_LENGTH UTF-16 units, and only the first LINE_COUNT paths in the file. */
 export interface ParsedJSON { value: JValue; lines: Map<string, number> }
 
 export const MAX_DEPTH = 64;
+/** Every path a check looks up (/round, /changes/2, /applied/<id>…) is short and near the top. Without these limits one
+ *  long key over a long list costs key × items (a 2.5 MB key over 2,000 items ran a 4 GB heap out of memory), and a
+ *  5 MB file of tiny values keeps 2.5 million paths. Swift's are the same, so check.json still matches heresay-mcp. */
+export const LINE_DEPTH = 4;
+export const LINE_PATH_LENGTH = 256;
+export const LINE_COUNT = 100_000;
 
 // Strings are decoded from bytes the caller has already checked are UTF-8; ignoreBOM keeps a U+FEFF inside a string.
 const utf8 = new TextDecoder('utf-8', { ignoreBOM: true });
@@ -152,7 +159,7 @@ export function parseJSON(input: Uint8Array | string): ParsedJSON {
     return d;
   };
 
-  const object = (path: string, depth: number): JObject => {
+  const object = (path: string | null, depth: number): JObject => {
     i++;
     const o: JObject = new Map();
     skipSpace();
@@ -169,7 +176,7 @@ export function parseJSON(input: Uint8Array | string): ParsedJSON {
       if (!(i < bytes.length && bytes[i] === 0x3a)) throw fail(`expected : after the key "${key}"`);
       i++;
       skipSpace();
-      o.set(key, value(`${path}/${key}`, depth + 1));
+      o.set(key, value(childPath(path, depth, key), depth + 1));
       skipSpace();
       if (i >= bytes.length) throw fail('the JSON ends inside an object; a } is missing');
       if (bytes[i] === 0x2c) { i++; continue; }
@@ -178,7 +185,7 @@ export function parseJSON(input: Uint8Array | string): ParsedJSON {
     }
   };
 
-  const array = (path: string, depth: number): JValue[] => {
+  const array = (path: string | null, depth: number): JValue[] => {
     i++;
     const a: JValue[] = [];
     skipSpace();
@@ -186,7 +193,7 @@ export function parseJSON(input: Uint8Array | string): ParsedJSON {
     for (;;) {
       skipSpace();
       if (i < bytes.length && bytes[i] === 0x5d) throw fail('remove the comma before ]');
-      a.push(value(`${path}/${a.length}`, depth + 1));
+      a.push(value(childPath(path, depth, String(a.length)), depth + 1));
       skipSpace();
       if (i >= bytes.length) throw fail('the JSON ends inside a list; a ] is missing');
       if (bytes[i] === 0x2c) { i++; continue; }
@@ -195,9 +202,14 @@ export function parseJSON(input: Uint8Array | string): ParsedJSON {
     }
   };
 
-  const value = (path: string, depth: number): JValue => {
+  /** The path of a member or item, or null when its line isn't kept (then none of its children's are either). */
+  const childPath = (path: string | null, depth: number, name: string): string | null =>
+    path !== null && depth + 1 <= LINE_DEPTH && lines.size < LINE_COUNT && path.length + 1 + name.length <= LINE_PATH_LENGTH
+      ? `${path}/${name}` : null;
+
+  const value = (path: string | null, depth: number): JValue => {
     if (depth >= MAX_DEPTH) throw fail('the JSON is nested too deeply');
-    if (depth <= 4) lines.set(path, line);
+    if (path !== null) lines.set(path, line);
     if (i >= bytes.length) throw fail('the JSON ends too early');
     const b = bytes[i]!;
     if (b === 0x7b) return object(path, depth);

@@ -43,6 +43,14 @@ test.describe('start screen', () => {
     await expect(page.getByRole('link', { name: 'Download for Mac' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'How to install' })).toHaveAttribute('href', '../windows/');
     await expect(page.getByRole('button', { name: 'Open a PDF…' })).toBeHidden();
+    // The address to open in Edge or Chrome, and a button that copies it.
+    await expect(page.getByText('To use Heresay, open this address in Edge or Chrome on a computer:')).toBeVisible();
+    const address = await page.getByTestId('app-address').inputValue();
+    expect(address).toBe(new URL('/app/', page.url()).href);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByRole('button', { name: 'Copy link' }).click();
+    await expect(page.getByRole('button', { name: 'Link copied' })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address);
   });
 
   test('an unsupported browser elsewhere is not offered the Mac app', async ({ page }) => {
@@ -214,6 +222,8 @@ test.describe('recent reviews', () => {
     const row = page.getByRole('listitem');
     await expect(row.getByText("Can't find budget.pdf. It may have moved.")).toBeVisible();
     await expect(row.getByRole('button', { name: /^budget\.pdf/ })).toHaveAttribute('aria-disabled', 'true');
+    // [Remove] stands in for ✕, so there is one way to remove it.
+    await expect(row.getByRole('button', { name: 'Remove from this list: budget.pdf' })).toBeHidden();
     await row.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(row).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Open a PDF…' })).toBeFocused();

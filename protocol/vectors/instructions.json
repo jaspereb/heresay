@@ -288,6 +288,62 @@
    "expect": {
     "error": "no-check-paragraph"
    }
+  },
+  {
+   "id": "instructions-21",
+   "name": "a ' followed by a combining mark (U+0301) in the folder path is still written as '\\'', so $(…) stays inside quotes",
+   "input": {
+    "variant": "mac",
+    "template": "# Heresay: instructions for AI agents\n\nThe user opened `{{pdfName}}` in Heresay.\n\nAfter every write, run this and fix everything it prints:\n`'{{helperPath}}' check '{{folderPath}}'`\n\n## Step \"answer\"\n",
+    "pdfName": "riverbend.pdf",
+    "helperPath": "/Applications/Heresay.app/Contents/MacOS/heresay-mcp",
+    "folderPath": "/Volumes/Example/a'́$(touch pwned)'́/riverbend.heresay"
+   },
+   "expect": {
+    "text": "# Heresay: instructions for AI agents\n\nThe user opened `riverbend.pdf` in Heresay.\n\nAfter every write, run this and fix everything it prints:\n`'/Applications/Heresay.app/Contents/MacOS/heresay-mcp' check '/Volumes/Example/a'\\''́$(touch pwned)'\\''́/riverbend.heresay'`\n\n## Step \"answer\"\n"
+   }
+  },
+  {
+   "id": "instructions-22",
+   "name": "a ' followed by a combining mark in the helper path is still escaped",
+   "input": {
+    "variant": "mac",
+    "template": "# Heresay: instructions for AI agents\n\nThe user opened `{{pdfName}}` in Heresay.\n\nAfter every write, run this and fix everything it prints:\n`'{{helperPath}}' check '{{folderPath}}'`\n\n## Step \"answer\"\n",
+    "pdfName": "riverbend.pdf",
+    "helperPath": "/Volumes/It'́s/Heresay.app/Contents/MacOS/heresay-mcp",
+    "folderPath": "/Volumes/Example/Grants/riverbend.heresay"
+   },
+   "expect": {
+    "text": "# Heresay: instructions for AI agents\n\nThe user opened `riverbend.pdf` in Heresay.\n\nAfter every write, run this and fix everything it prints:\n`'/Volumes/It'\\''́s/Heresay.app/Contents/MacOS/heresay-mcp' check '/Volumes/Example/Grants/riverbend.heresay'`\n\n## Step \"answer\"\n"
+   }
+  },
+  {
+   "id": "instructions-23",
+   "name": "a backtick followed by a combining mark in the PDF name still becomes a space; the mark stays",
+   "input": {
+    "variant": "mac",
+    "template": "# Heresay: instructions for AI agents\n\nThe user opened `{{pdfName}}` in Heresay.\n\nAfter every write, run this and fix everything it prints:\n`'{{helperPath}}' check '{{folderPath}}'`\n\n## Step \"answer\"\n",
+    "pdfName": "a`́b`́$(touch pwned).pdf",
+    "helperPath": "/Applications/Heresay.app/Contents/MacOS/heresay-mcp",
+    "folderPath": "/Volumes/Example/Grants/riverbend.heresay"
+   },
+   "expect": {
+    "text": "# Heresay: instructions for AI agents\n\nThe user opened `a ́b ́$(touch pwned).pdf` in Heresay.\n\nAfter every write, run this and fix everything it prints:\n`'/Applications/Heresay.app/Contents/MacOS/heresay-mcp' check '/Volumes/Example/Grants/riverbend.heresay'`\n\n## Step \"answer\"\n"
+   }
+  },
+  {
+   "id": "instructions-24",
+   "name": "browser: a backtick followed by a combining mark in the PDF name becomes a space; a quote with one stays",
+   "input": {
+    "variant": "browser",
+    "template": "# Heresay: instructions for AI agents\n\nThe user opened `{{pdfName}}` in Heresay.\n\nAfter every write, run this and fix everything it prints:\n`'{{helperPath}}' check '{{folderPath}}'`\n\n## Step \"answer\"\n",
+    "pdfName": "it'́s `́x`́.pdf",
+    "helperPath": "/Applications/Heresay.app/Contents/MacOS/heresay-mcp",
+    "folderPath": "/Volumes/Example/Grants/riverbend.heresay"
+   },
+   "expect": {
+    "text": "# Heresay: instructions for AI agents\n\nThe user opened `it'́s  ́x ́.pdf` in Heresay.\n\nAfter every write, check your work. While this review is open in Heresay, Heresay checks `agent.json` within a few seconds of each change and writes the result to `check.json` in this folder:\n- `agentSha256` is the SHA-256 of the `agent.json` it checked. Compare it with your file's: `sha256sum agent.json`, or in PowerShell `(Get-FileHash agent.json).Hash.ToLower()`.\n- If they match and `ok` is false, fix everything in `lines` and write again. If they match and `ok` is true, this write is done.\n- If they don't match, wait 2 seconds and read `check.json` again. After 10 seconds without a match, Heresay isn't open: check your work against this file yourself, and tell the user to open the PDF in Heresay to see your replies.\n- Write `agent.json` as UTF-8 (in PowerShell, `Set-Content -Encoding utf8`). Never write `check.json`. Ignore files ending in `.crswap`: they are the browser's writes in progress.\n\n## Step \"answer\"\n"
+   }
   }
  ]
 }

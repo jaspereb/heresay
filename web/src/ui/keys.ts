@@ -1,5 +1,6 @@
-// Key labels for hints, tooltips and menus (SPEC-2 §6.3). The Mac app and the demo show the Mac's keys, as in 1.0. The
-// browser app shows the keys of the computer it runs on (ARCH-2 §3): Ctrl on Windows and Linux, ⌘ on a Mac.
+// Key labels for hints, tooltips and menus (SPEC-2 §6.3). The Mac app shows the Mac's keys, as in 1.0. The browser app
+// shows the keys of the computer it runs on (ARCH-2 §3): Ctrl on Windows and Linux, ⌘ on a Mac. So does the demo: the
+// Mac's keys on a Mac, as in 1.0, and the browser app's Ctrl keys elsewhere (it takes them too, app.ts pcDemo).
 import type { Host } from '../host/host.ts';
 
 export interface KeyLabels {
@@ -42,6 +43,6 @@ export function onMac(): boolean {
 export let keys: KeyLabels = MAC;
 
 export function useKeys(kind: Host['kind']): KeyLabels {
-  keys = kind === 'browser' ? (onMac() ? BROWSER_MAC : BROWSER_PC) : MAC;
+  keys = kind === 'browser' ? (onMac() ? BROWSER_MAC : BROWSER_PC) : kind === 'demo' && !onMac() ? BROWSER_PC : MAC;
   return keys;
 }

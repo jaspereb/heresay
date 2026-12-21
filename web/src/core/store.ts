@@ -157,6 +157,8 @@ export interface StoreState {
   /** Takes cut off when the page closed, attached to their notes when this review opened again (browser app:
    *  "Recovered a recording from last time."). */
   recovered: number;
+  /** The number of the note the last recovered take belongs to, or null. */
+  recoveredNote: number | null;
 }
 
 export interface StoreEvents {
@@ -354,6 +356,7 @@ class ReviewStore implements Store {
   /** Audio ids whose words were asked for and haven't arrived, so a take is never transcribed twice at once. */
   #asked = new Set<string>();
   #recovered = 0;
+  #recoveredNote: number | null = null;
 
   constructor(o: OpenStoreOptions) {
     this.#host = o.host;
@@ -426,7 +429,12 @@ class ReviewStore implements Store {
       on('recordingStopped', d => {
         // A take this window didn't start, cut off when the page closed: the browser app hands it back at open.
         const fresh = !this.#active.has(d.recording.audioId);
-        if (this.#recorded(d.recording) && fresh && d.reason === 'closing') { this.#recovered++; this.#changed(); }
+        if (this.#recorded(d.recording) && fresh && d.reason === 'closing') {
+          this.#recovered++;
+          const n = this.#notes.notes.find(x => x.audio?.id === d.recording.audioId || x.replies.some(r => r.audio === d.recording.audioId));
+          this.#recoveredNote = n && !n.deleted ? n.number : null;
+          this.#changed();
+        }
       }),
       on('agentChanged', () => { void this.reloadAgent(); }),
       on('folderRestored', () => { void this.#rewriteAll(); }),
@@ -686,6 +694,7 @@ class ReviewStore implements Store {
       undoLabel: this.#undo.undoLabel,
       redoLabel: this.#undo.redoLabel,
       recovered: this.#recovered,
+      recoveredNote: this.#recoveredNote,
     };
   }
 

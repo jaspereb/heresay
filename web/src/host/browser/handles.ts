@@ -58,6 +58,7 @@ export function idbHandleStore(open: () => Promise<IDBDatabase> = openAppDb): Ha
       const { key, ...v } = r;
       await tx(IDB_STORES.roots, 'readwrite', s => s.put(v, key));
     },
+    deleteRoot: async (key) => { await tx(IDB_STORES.roots, 'readwrite', s => s.delete(key)); },
     reviews: async () => (await all<ReviewValue>(IDB_STORES.reviews)).map(([key, v]) => ({ key, ...v })).sort(byNewest),
     review: async (key) => {
       if (!RECORD_KEY.test(key)) return null;
@@ -86,6 +87,7 @@ export function memoryHandleStore(): HandleStore & { readonly size: number } {
     get size() { return reviews.size; },
     roots: async () => [...roots].map(([key, v]) => ({ key, ...v })),
     putRoot: async ({ key, ...v }) => { roots.set(key, v); },
+    deleteRoot: async (key) => { roots.delete(key); },
     reviews: async () => list(),
     review: async (key) => { const v = reviews.get(key); return v ? { key, ...v } : null; },
     putReview: async ({ key, ...v }) => {

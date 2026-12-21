@@ -21,13 +21,13 @@ test.describe('start screen', () => {
         - heading "Heresay" [level=1]
         - button "Open a PDF…"
         - button "Open the sample"
+        - button "Install Heresay"
         - region "Recent":
           - heading "Recent" [level=2]
           - list "Recent":
             - listitem:
               - button /budget\\.pdf my-project › money yesterday/
               - 'button "Remove from this list: budget.pdf"'
-        - button "Install Heresay"
         - paragraph: Heresay is a web page that runs on this computer. It never uploads anything. Your agent sees what you send it.
         - paragraph:
           - link "Licences"
@@ -35,10 +35,32 @@ test.describe('start screen', () => {
     `);
     await page.keyboard.press('Tab');
     expect(await tabOrder(page, 'main', 7)).toEqual([
-      'button:Open a PDF…', 'button:Open the sample', 'button:budget.pdf my-project › money yesterday',
-      'button:Remove from this list: budget.pdf', 'button:Install Heresay', 'a:Licences', 'a:Privacy',
+      'button:Open a PDF…', 'button:Open the sample', 'button:Install Heresay', 'button:budget.pdf my-project › money yesterday',
+      'button:Remove from this list: budget.pdf', 'a:Licences', 'a:Privacy',
     ]);
   });
+
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`grey text keeps 4.5:1 (${colorScheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await openApp(page, { recent: [recent], installable: true });
+      const ratios = await page.evaluate(() => {
+        const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+        const lum = (c: string) => {
+          const [r, g, b] = rgb(c).map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+          return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+        };
+        const bg = getComputedStyle(document.querySelector('.start')!).backgroundColor;
+        const out: Record<string, number> = {};
+        for (const sel of ['.start-foot p', '.tagline', '.install-line', '.recent h2']) {
+          const [a, b] = [lum(getComputedStyle(document.querySelector(sel)!).color), lum(bg)].sort((x, y) => y - x);
+          out[sel] = Math.round(((a! + 0.05) / (b! + 0.05)) * 100) / 100;
+        }
+        return out;
+      });
+      for (const [sel, r] of Object.entries(ratios)) expect(r, sel).toBeGreaterThanOrEqual(4.5);
+    });
+  }
 
   test('unsupported screen', async ({ page }) => {
     await openApp(page, { support: { ok: false, mac: true } });
@@ -49,7 +71,13 @@ test.describe('start screen', () => {
         - link "Try the demo"
         - link "Download for Mac"
         - link "How to install"
+        - paragraph: "To use Heresay, open this address in Edge or Chrome on a computer:"
+        - textbox "Heresay’s address"
+        - button "Copy link"
     `);
+    await expect(page.getByTestId('app-address')).toHaveValue(/\/app\/$/);
+    // No underlines on the button-links (finding: they looked like plain links).
+    expect(await page.locator('main a.btn').evaluateAll((as) => as.map((a) => getComputedStyle(a).textDecorationLine))).toEqual(['none', 'none', 'none']);
   });
 
   test('framed screen', async ({ page, baseURL }) => {
@@ -200,9 +228,9 @@ test.describe('review', () => {
     await openReview(page);
     await page.getByTestId('more').click();
     await page.getByRole('menuitem', { name: 'Connect your agent…' }).click();
-    const sheet = page.getByRole('dialog', { name: 'Connect an agent' });
+    const sheet = page.getByRole('dialog', { name: 'Connect your agent' });
     await expect(sheet).toMatchAriaSnapshot(`
-      - dialog "Connect an agent":
+      - dialog "Connect your agent":
         - tablist "Agents":
           - tab "Claude Code" [selected]
           - tab "Codex"
@@ -211,6 +239,7 @@ test.describe('review', () => {
           - list:
             - listitem:
               - paragraph: /run claude\\.$/
+              - paragraph: /^To open one, right-click the folder in File Explorer and choose Open in Terminal\\./
             - listitem:
               - paragraph: Press Send to agent and paste the message.
           - paragraph: /^On Windows, Claude Code works in PowerShell, Git Bash or WSL\\./

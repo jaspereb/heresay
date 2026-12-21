@@ -166,9 +166,26 @@ function firstDifference(a: unknown, b: unknown, at: string): string | null {
   return a === b ? null : `${at} is not valid`;
 }
 
+/** A "\uD800"–"\uDFFF" escape: the only way JSON text read from UTF-8 can hold an unpaired surrogate. */
+const SURROGATE_ESCAPE = /\\u[dD][89a-fA-F]/;
+const unpaired = (s: string): boolean => !s.isWellFormed();
+
+/**
+ * JSON.parse, refusing any key or string with an unpaired surrogate, as Swift's JSONSerialization does ("\ud835" on
+ * its own): the Mac and `heresay-mcp` call such a file "not valid JSON" (BUGS-2 §5).
+ */
+export function parseJson(json: string): unknown {
+  if (unpaired(json)) throw new SyntaxError('unpaired surrogate');
+  if (!SURROGATE_ESCAPE.test(json)) return JSON.parse(json);
+  return JSON.parse(json, function (key: string, value: unknown) {
+    if (unpaired(key) || (typeof value === 'string' && unpaired(value))) throw new SyntaxError('unpaired surrogate');
+    return value;
+  });
+}
+
 function strictDecode<T>(json: string, name: string, spec: Spec): T {
   let parsed: unknown;
-  try { parsed = JSON.parse(json); } catch { throw new ValidationError(`${name} is not valid JSON`); }
+  try { parsed = parseJson(json); } catch { throw new ValidationError(`${name} is not valid JSON`); }
   // JSONSerialization without .fragmentsAllowed refuses a bare string, number, true, false or null.
   if (typeof parsed !== 'object' || parsed === null) throw new ValidationError(`${name} is not valid JSON`);
   if (!isObj(parsed)) throw new ValidationError(`${name} is not a JSON object`);
@@ -295,7 +312,7 @@ export function validateText(json: string): TextFile {
  */
 export function decodeNotesLenient(json: string): { notes: NotesFile; format: number } {
   let parsed: unknown;
-  try { parsed = JSON.parse(json); } catch { throw new Error('notes.json is not valid JSON'); }
+  try { parsed = parseJson(json); } catch { throw new Error('notes.json is not valid JSON'); }
   const format = isObj(parsed) && typeof parsed.format === 'number' && Number.isInteger(parsed.format) ? parsed.format : 0;
   try {
     return { notes: decode(parsed, NOTES_FILE, []) as NotesFile, format };
@@ -308,7 +325,7 @@ export function decodeNotesLenient(json: string): { notes: NotesFile; format: nu
 /** text.json as `heresay-mcp check` reads it (lenient JSONDecoder); null when it doesn't read. */
 export function decodeTextLenient(json: string): TextFile | null {
   try {
-    return decode(JSON.parse(json), TEXT_FILE, []) as TextFile;
+    return decode(parseJson(json), TEXT_FILE, []) as TextFile;
   } catch {
     return null;
   }

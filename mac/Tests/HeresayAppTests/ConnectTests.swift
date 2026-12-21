@@ -14,6 +14,15 @@ import HeresayCore
         #expect(Connect.shellQuoted(#"/A b/"$x`\.app"#) == #""/A b/\"\$x\`\\.app""#)
     }
 
+    /// A `"`, `` ` `` or `$` followed by a combining mark (U+0301) is one Character but still a quote to the shell, so it
+    /// must be escaped too, or a crafted app path would run a command when the user pastes the setup line.
+    @Test func quotesFollowedByACombiningMarkAreEscaped() {
+        #expect(Connect.shellQuoted("/a\"\u{301}$(touch x)\"\u{301}/b") == "\"/a\\\"\u{301}\\$(touch x)\\\"\u{301}/b\"")
+        #expect(Connect.shellQuoted("/a`\u{301}id`\u{301}") == "\"/a\\`\u{301}id\\`\u{301}\"")
+        #expect(Connect.shellQuoted("/a$\u{301}(id)") == "\"/a\\$\u{301}(id)\"")
+        #expect(Connect.runScript(helperPath: "/a'\u{301}b").contains("helper='/a'\\''\u{301}b'"))
+    }
+
     @Test func genericJSON() throws {
         let json = try JSONSerialization.jsonObject(with: Data(Connect.mcpJSON(helper).utf8)) as! [String: Any]
         let entry = (json["mcpServers"] as! [String: Any])["heresay"] as! [String: Any]

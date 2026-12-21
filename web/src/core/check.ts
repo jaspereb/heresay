@@ -98,6 +98,7 @@ export function checkReport(notes: NotesFile, text: TextFile | null, agentBytes:
   const pages = text && text.pdfSha256 === notes.round.pdfSha256 ? text.pages.map(p => p.text) : null;
   const lineOf = new Map<string, number | null>();
   for (const e of doc.changes) if (e.id !== null && !lineOf.has(e.id)) lineOf.set(e.id, e.line);
+  let closestLeft = CLOSEST_BUDGET;
   for (const c of snap.changes) {
     if (c.quote === null || c.page === null) continue;
     const page = c.page;
@@ -126,7 +127,13 @@ export function checkReport(notes: NotesFile, text: TextFile | null, agentBytes:
         break;
       case 'QUOTE_NOT_FOUND': {
         let msg = `quote not found on page ${page}.`;
-        const near = closestPassages(pages[page - 1] ?? '', c.quote, 1)[0];
+        const pageText = pages[page - 1] ?? '';
+        const cost = c.quote.length * pageText.length;
+        let near: string | undefined;
+        if (cost <= closestLeft) {
+          closestLeft -= cost;
+          near = closestPassages(pageText, c.quote, 1)[0];
+        }
         if (near !== undefined) msg += ` Closest: "${near}".`;
         if (found.otherPages.length > 0) msg += ` It occurs on page ${found.otherPages.join(', ')}.`;
         msg += ' Copy the text from text.json exactly (not your source file).';
@@ -225,6 +232,11 @@ const sameString = (a: string, b: string) => a === b || a.normalize('NFD') === b
 const swiftOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 // ---- Closest passages (Swift's PageTexts.closestPassages): a hint for the agent when a quote isn't found ----
+
+/** The most work one check spends on "Closest:" hints: quote length × page length, summed over the quotes not found
+ *  (SECURITY-2 §2). About 100 ms. A normal page (about 5,000 characters) fits dozens of hints; past the budget the
+ *  hint is left out, the same on every machine. heresay-mcp's Check.swift spends the same budget the same way (vector check-70). */
+export const CLOSEST_BUDGET = 25_000_000;
 
 /** Up to `count` passages of the page closest to the quote by tier-2 edit distance, as page text with line breaks and
  *  tabs shown as spaces. Empty when nothing is reasonably close. */

@@ -35,7 +35,7 @@ test('record, Send, the agent replies, accept, Make next version, then version 2
 
   // Send: Connect (browser tabs), then the PROTOCOL §11 text on the clipboard.
   await page.getByTestId('send').click();
-  const connect = page.getByRole('dialog', { name: 'Connect an agent' });
+  const connect = page.getByRole('dialog', { name: 'Connect your agent' });
   await expect(connect.getByRole('tab')).toHaveText(['Claude Code', 'Codex', 'Any agent that reads files']);
   await connect.getByTestId('connect-done').click();
   const copied = page.getByRole('dialog', { name: 'Message copied' });
@@ -70,7 +70,7 @@ test('record, Send, the agent replies, accept, Make next version, then version 2
     changes: [{ id: 'r1-c1', note: 1, rev: 1, page: 1, quote: 'Construction starts on 12 March 2027', replacement: 'Construction starts on 14 March 2027' }],
     finished: { send: 2, summary: '1 change' }, applied: { 'r1-c1': { ok: true } },
   }));
-  await expect(page.getByTestId('notices').getByText('A new version is ready.')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('notices').getByText('Version 2 is ready.')).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: 'Review version 2' }).click();
   await expect(page.getByTestId('doc-sub')).toContainText('Version 2', { timeout: 10_000 });
   await expect.poll(() => list(page, `${NOTES_DIR}/history`)).toEqual(expect.arrayContaining([expect.stringMatching(/^round-1\/notes\.json$/)]));
@@ -104,7 +104,8 @@ test('a broken reply file shows the browser fix request, and check.json lists th
   await expect.poll(async () => (await notesFile(page)).send?.seq).toBe(1);
   await page.keyboard.press('Escape');
   await write(page, `${NOTES_DIR}/agent.json`, '{\n  "format": 1,\n  "round": 1,\n  "changes": [\n    {"id": "r1-c1",}\n  ]\n}');
-  await expect(page.getByTestId('notices').getByText("Your agent's reply file has a mistake (line 5)", { exact: false })).toBeVisible({ timeout: 15_000 });
+  // The line number goes to the agent (check.json below), not into the user's notice.
+  await expect(page.getByTestId('notices').getByText("Your agent's reply file has a mistake, so Heresay shows its last good version.", { exact: false })).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => read(page, `${NOTES_DIR}/check.json`), { timeout: 10_000 }).toContain('line 5');
   await page.getByRole('button', { name: 'Copy fix request' }).click();
   await expect.poll(() => clipboard(page)).toMatch(/^Your agent\.json has a mistake: line 5: .+\. Read check\.json in the notes folder and fix everything it lists\.$/);

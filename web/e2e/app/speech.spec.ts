@@ -52,10 +52,11 @@ test('the speech pack: Download, downloading, ready, then the waiting take gets 
   const n = notices(page).locator('.notice').filter({ hasText: 'Speech needs a one-time download from your browser. Type for now, or download it.' });
   await expect(n).toBeVisible();
   await recordNote(page);
+  // Waiting for the pack is not a failure (SPEC-2 §4.10.4): the take says Transcribing…, and the note can be typed.
   const failed = page.getByTestId('speech-failed');
-  await expect(failed).toContainText("Couldn't turn this recording into text. Type what you said.");
-  await expect(failed.getByRole('button', { name: 'Play' })).toBeVisible();
-  await expect(failed.getByRole('button', { name: 'Type' })).toBeVisible();
+  await expect(page.locator('.sb-list .row').first()).toContainText('Transcribing…');
+  await expect(failed).toHaveCount(0);
+  await expect(page.getByTestId('note-text')).toHaveAttribute('placeholder', 'Transcribing…');
   await n.getByRole('button', { name: 'Download' }).click();
   await expect(notices(page)).toContainText('Downloading speech… You can keep typing.');
   await expect(page.locator('.toast').filter({ hasText: 'Speech is ready.' })).toBeVisible();
@@ -89,7 +90,7 @@ test('a take cut off when the page closed comes back', async ({ page }) => {
   await page.goto('about:blank');
   await page.goto(url);
   await waitForReview(page);
-  await expect(notices(page)).toContainText('Recovered a recording from last time.', { timeout: 10_000 });
+  await expect(notices(page)).toContainText('Recovered a recording from last time, in note 1.', { timeout: 10_000 });
   await expect(page.locator('.sb-list .row')).toHaveCount(1);
   await expect(page.locator('.sb-list')).toContainText(FAKE_WORDS);
 });

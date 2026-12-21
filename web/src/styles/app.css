@@ -336,7 +336,7 @@ kbd {
 @keyframes slide-down { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 
 /* ================================================================ sidebar */
-.sidebar { background: var(--sidebar); border-left: .5px solid var(--separator); display: grid; grid-template-rows: auto auto 1fr auto; min-height: 0; min-width: 0; position: relative; }
+.sidebar { background: var(--sidebar); border-left: .5px solid var(--separator); display: grid; grid-template-rows: auto auto 1fr auto; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; position: relative; }
 .sb-whole { padding: 0 8px; }
 .sb-head { padding: 12px 16px 10px; border-bottom: .5px solid var(--separator); min-height: 49px; }
 .sb-title { display: flex; align-items: center; gap: 8px; min-height: 26px; }
@@ -344,7 +344,7 @@ kbd {
 .count { font-size: 11px; font-weight: 600; color: var(--text-secondary); background: var(--fill); border-radius: 999px; padding: 1px 7px; }
 .sb-title .grow { flex: 1; }
 .sb-sub { font-size: 11.5px; line-height: 15px; color: var(--text-secondary); margin-top: 3px; }
-.review-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.review-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .review-bar .nav { display: inline-flex; align-items: center; height: 26px; border-radius: 999px; background: var(--fill); padding: 0 1px; }
 .review-bar .nav .icon-btn { width: 24px; height: 24px; border-radius: 999px; }
 .review-bar .pos { font-size: 12px; padding: 0 3px; white-space: nowrap; }
@@ -539,6 +539,9 @@ kbd {
 .big-btn.secondary .l2 { color: var(--text-secondary); opacity: 1; }
 .big-btn:disabled { background: var(--fill-strong); color: var(--text-secondary); box-shadow: none; }
 .big-btn:disabled kbd { display: none; }
+/* Ctrl+Shift+Enter is wide: the key sits beside the first line only, so the second line gets the full width. */
+.keys-pc .big-btn kbd { grid-row: 1; }
+.keys-pc .big-btn .l2 { grid-column: 1 / -1; }
 .waiting-line { display: flex; align-items: center; gap: 6px; font-size: 11.5px; line-height: 15px; color: var(--text-secondary); }
 .waiting-line .spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--text-tertiary); border-top-color: transparent; animation: spin 900ms linear infinite; flex: none; }
 .waiting-line.nudge { color: var(--amber-text); }
@@ -631,6 +634,17 @@ kbd {
 .start-card h1.unsupported { font-size: 22px; line-height: 28px; }
 .start-notices, .allow-list { width: 100%; display: grid; gap: 8px; }
 .start-notices:empty, .allow-list:empty { display: none; }
+.start-notices:not(:empty) { margin-bottom: 12px; }
+/* Light: a lighter ground than the review's canvas, so the grey text keeps 4.5:1. */
+.host-browser .start { background: var(--toolbar); }
+@media (prefers-color-scheme: dark) { .host-browser .start { background: var(--canvas); } }
+.host-browser .start a.btn { text-decoration: none; }
+.start-card h1.unsupported { text-wrap: balance; }
+.open-in { margin-top: 22px; width: 100%; display: grid; gap: 8px; justify-items: center; }
+.open-in p { margin: 0; font-size: 13px; line-height: 18px; color: var(--text-secondary); }
+.open-in .row { display: flex; gap: 8px; width: min(440px, 100%); }
+.open-in .copy-field { flex: 1; min-width: 0; height: 32px; padding: 0 10px; text-overflow: ellipsis; }
+.nowrap { white-space: nowrap; }
 .start-notices .notice { margin-top: 0; }
 .start-card .notice .msg { text-align: left; }
 .other-browser { margin: 0 0 4px; font-size: 12.5px; line-height: 17px; color: var(--amber-text); background: var(--amber-tint); border-radius: var(--r-field); padding: 7px 12px; }
@@ -659,6 +673,7 @@ kbd {
 .recent-row:hover .recent-x, .recent-x:focus-visible { opacity: 1; }
 .recent-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 2px 8px 8px 34px; font-size: 12px; line-height: 16px; color: var(--amber-text); }
 .recent-missing .ico { width: 12px; height: 12px; }
+.recent-missing > span:not(.acts) { flex: 1 1 0; min-width: 0; }
 .recent-missing .acts { display: flex; gap: 6px; }
 .start-card .recent-missing .btn { height: 24px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
 .install-box { margin-top: 20px; display: grid; justify-items: center; gap: 6px; }
@@ -666,7 +681,7 @@ kbd {
 .install-box .btn .ico { width: 13px; height: 13px; }
 .install-line { margin: 0; font-size: 12px; line-height: 16px; color: var(--text-secondary); max-width: 400px; }
 .install-line.done { display: inline-flex; align-items: center; gap: 6px; color: var(--green-text, var(--text)); }
-.start-foot { margin-top: 28px; font-size: 11.5px; line-height: 16px; color: var(--text-tertiary); max-width: 440px; }
+.start-foot { margin-top: 28px; font-size: 11.5px; line-height: 16px; color: var(--text-secondary); max-width: 440px; }
 .start-foot p { margin: 0 0 4px; }
 .start-foot a, .about-links a { color: var(--blue-text); }
 

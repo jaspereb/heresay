@@ -2,8 +2,8 @@
 // getUserMedia, MediaRecorder, AudioContext and the chunk store. The real browser is in capture.spec.ts.
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAudioCapture, measure, micError, pickFormat, type AudioDeps } from '../../src/host/browser/audio.ts';
-import { extFor, joinLeftovers, upgradeAppDb } from '../../src/host/browser/takes.ts';
+import { createAudioCapture, judgeSilence, measure, micError, pickFormat, type AudioDeps, type Decode } from '../../src/host/browser/audio.ts';
+import { TAKE_EXPIRY_MS, extFor, joinLeftovers, upgradeAppDb } from '../../src/host/browser/takes.ts';
 import { IDB_STORES, TAKE_CAP_MS } from '../../src/host/browser/names.ts';
 import { FakeMeterContext, FakeRecorder, Recorder, fakeMic, flush, memoryTakes, type FakeTrack, type MemoryTakes } from './node-fakes.ts';
 
@@ -22,12 +22,19 @@ async function advance(ms: number, step = 50): Promise<void> {
   }
 }
 
+/** A decoder that hears `amplitude` in every take (0.3 ≈ −13 dBFS; 0.002 ≈ −57 dBFS, below the silence line). */
+const decodesTo = (amplitude: number): Decode => async () => {
+  const data = new Float32Array(4800).map((_, i) => amplitude * Math.sin(i / 5));
+  return { sampleRate: 48_000, getChannelData: () => data };
+};
+const undecodable: Decode = async () => { throw new Error('EncodingError'); };
+
 function setup(over: Partial<AudioDeps> = {}) {
   const mic = fakeMic();
   const takes = memoryTakes();
   const audio = createAudioCapture({
     getUserMedia: (c) => mic.getUserMedia(c), Recorder, AudioContext: FakeMeterContext, takes, now,
-    wallClock: () => wall, ...over,
+    wallClock: () => wall, decode: decodesTo(0.3), ...over,
   });
   const rec = () => FakeRecorder.instances[FakeRecorder.instances.length - 1]!;
   const track = () => mic.streams[mic.streams.length - 1]!.tracks[0]!;
@@ -167,15 +174,48 @@ test('levels 20 times a second with the microphone name, and the silence rule', 
   off();
 
   FakeMeterContext.amplitude = 0.002; // about −57 dBFS: below the line
-  await audio.start('a-take0008', 'reviewkey001');
+  const q = setup({ decode: decodesTo(0.002) });
+  await q.audio.start('a-take0008', 'reviewkey001');
   await advance(2000);
-  const quiet = await audio.stop();
+  const quiet = await q.audio.stop();
   assert.equal(quiet.recording.silent, true);
   assert.ok(quiet.recording.peakDbfs < -45);
 });
 
-test('without a level meter no take is called silent', async () => {
-  const { audio } = setup({ AudioContext: null });
+test('a take the meter heard nothing in (a hidden window\'s slowed timer) is not silent when its audio has sound', async () => {
+  FakeMeterContext.amplitude = 0; // every sample the slowed meter took fell in a pause
+  const loud = setup({ decode: decodesTo(0.3) });
+  await loud.audio.start('a-hidden01', 'reviewkey001');
+  await record(loud.rec, 2);
+  const r = await loud.audio.stop();
+  assert.equal(r.recording.silent, false, 'judged on the recorded audio, which no timer can starve');
+  assert.ok(r.recording.peakDbfs > -20);
+
+  const quiet = setup({ decode: decodesTo(0.002) });
+  await quiet.audio.start('a-hidden02', 'reviewkey001');
+  await record(quiet.rec, 2);
+  assert.equal((await quiet.audio.stop()).recording.silent, true, 'really silent stays silent');
+
+  for (const decode of [undecodable, null]) {
+    const unsure = setup({ decode });
+    await unsure.audio.start('a-hidden03', 'reviewkey001');
+    await record(unsure.rec, 2);
+    assert.equal((await unsure.audio.stop()).recording.silent, false, 'unsure: never silent');
+  }
+});
+
+test('judgeSilence: the meter hearing sound settles it without decoding', async () => {
+  let decoded = 0;
+  const spy: Decode = async (b) => { decoded++; return decodesTo(0)(b); };
+  assert.deepEqual(await judgeSilence(new Uint8Array([1]), { peakDbfs: -10, heard: true }, spy), { silent: false, peakDbfs: -10 });
+  assert.equal(decoded, 0);
+  assert.equal((await judgeSilence(new Uint8Array([1]), { peakDbfs: -70, heard: false }, spy)).silent, true);
+  assert.equal(decoded, 1);
+  assert.equal((await judgeSilence(new Uint8Array(0), null, spy)).silent, false, 'no bytes: not silent');
+});
+
+test('without a level meter or a decoder no take is called silent', async () => {
+  const { audio } = setup({ AudioContext: null, decode: null });
   const levels: number[] = [];
   audio.onLevel((d) => levels.push(d));
   await audio.start('a-take0009', 'reviewkey001');
@@ -282,10 +322,10 @@ test('leftovers skip the take this page is recording, drop headless ones, and co
   await takes.put('a-older001', 1, chunk(1000, 2000, false));
   await takes.put('a-older001', 0, chunk(1000, 1000, false));
   await takes.put('a-nohead01', 1, chunk(500, 2000)); // its first chunk never got saved
-  const found = await joinLeftovers(takes, 'reviewkey001');
+  const found = await joinLeftovers(takes, 'reviewkey001', undefined, { now: 3000 });
   assert.deepEqual(found.map((t) => t.audioId), ['a-older001', 'a-newer001']);
   assert.equal(found[0]!.ext, 'webm');
-  assert.equal(found[0]!.recording.silent, true);
+  assert.equal(found[0]!.recording.silent, true, 'by the meter, when no judge is given');
   assert.equal(found[0]!.recording.durationMs, 2000);
   assert.ok(![...takes.rows.values()].some((r) => r.audioId === 'a-nohead01'), 'unplayable chunks are deleted');
 
@@ -293,6 +333,28 @@ test('leftovers skip the take this page is recording, drop headless ones, and co
   await audio.start('a-live0001', 'reviewkey001');
   await record(rec, 1);
   assert.ok(!(await audio.leftovers('reviewkey001')).some((t) => t.audioId === 'a-live0001'));
+});
+
+test('a recovered take the meter heard nothing in is judged on its audio too', async () => {
+  const takes = memoryTakes();
+  await takes.put('a-hidden04', 0, { reviewKey: 'h-review01', mime: 'audio/mp4;codecs=mp4a.40.2', blob: new Blob(['x']),
+    startedAt: wall, at: 2000, peakDbfs: -90, heard: false });
+  const { audio } = setup({ takes, decode: decodesTo(0.3) });
+  const [t] = await audio.leftovers('h-review01');
+  assert.equal(t!.recording.silent, false);
+});
+
+test('chunks nobody recovered in 30 days are deleted, whatever their review; newer ones stay', async () => {
+  const takes = memoryTakes();
+  const chunk = (reviewKey: string, startedAt: number) =>
+    ({ reviewKey, mime: 'audio/mp4;codecs=mp4a.40.2', blob: new Blob(['x']), startedAt, at: 1000, peakDbfs: -6, heard: true });
+  await takes.put('a-stale001', 0, chunk('h-gone0001', wall - TAKE_EXPIRY_MS - 1));   // a review never opened again
+  await takes.put('a-stale002', 0, chunk('h-review01', wall - TAKE_EXPIRY_MS - 1));
+  await takes.put('a-fresh001', 0, chunk('h-other001', wall - TAKE_EXPIRY_MS + 60_000)); // another review's, still young
+  const { audio } = setup({ takes });
+  assert.deepEqual(await audio.leftovers('h-review01'), []);
+  assert.deepEqual([...takes.rows.values()].map((r) => r.audioId), ['a-fresh001']);
+  assert.equal((await audio.leftovers('h-other001')).length, 1);
 });
 
 test('upgradeAppDb makes all four stores with out-of-line keys, and keeps ones that exist', () => {

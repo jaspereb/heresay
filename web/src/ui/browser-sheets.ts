@@ -39,7 +39,7 @@ export function shortcutsSheet(): void {
     ['Send to agent', k.send],
     ['Make next version', k.make],
     ['Note on the whole document', k.whole],
-    ['Save the note you’re recording or typing', '↩'],
+    ['Save the note you’re recording or typing', k.mac ? '↩' : 'Enter'],
     ['Cancel', 'Esc'],
     ['Next and previous item that needs you', 'J  K'],
     ['Accept or reject the selected change', 'A  R'],

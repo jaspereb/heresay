@@ -202,7 +202,7 @@ test('swap files the app left are removed; anything else\'s stay', async () => {
   }
   const removed = await folder.removeSwapLeftovers();
   assert.deepEqual(removed.sort(), ['audio/n-aaaaaaaa-1.m4a.2.crswap', 'audio/u-aaaaaaaa.webm.crswap', 'check.json.crswap',
-    'crops/n-aaaaaaaa.png.crswap', 'notes.json.1.crswap', 'notes.json.crswap']);
+    'crops/n-aaaaaaaa.png.crswap', 'history/round-1/notes.json.crswap', 'notes.json.1.crswap', 'notes.json.crswap']);
   const left = (await listAll(folder.dir)).filter(f => f.endsWith('.crswap'));
-  assert.deepEqual(left, ['agent.json.crswap', 'history/round-1/notes.json.crswap', 'other.txt.crswap']);
+  assert.deepEqual(left, ['agent.json.crswap', 'other.txt.crswap']);
 });

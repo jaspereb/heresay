@@ -2,7 +2,7 @@
 // check vectors pin its errors through check.ts; these pin the parts they reach only indirectly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { JSONParseError, asInt, parseJSON, type JValue } from '../../src/core/jsonlines.ts';
+import { JSONParseError, LINE_COUNT, asInt, parseJSON, type JValue } from '../../src/core/jsonlines.ts';
 
 const err = (s: string | Uint8Array): [number, number, string] => {
   try { parseJSON(s); } catch (e) { if (e instanceof JSONParseError) return [e.line, e.column, e.reason]; throw e; }
@@ -25,6 +25,35 @@ test('lines are kept by path, four levels down', () => {
   assert.equal(lines.get('/changes/0/area/x'), 4);
   assert.equal(lines.get('/changes/0/area/x/deep'), undefined, 'level 5 is not kept');
   assert.equal(lines.get('/round'), 6);
+});
+
+// Hostile agent.json files (SECURITY-2 finding 1: a 2.5 MB key over a long list once took gigabytes). Swift's
+// JSONLinesTests parses the same files and checks the same facts, so check.json and heresay-mcp keep agreeing.
+const zeros = (n: number) => Array(n).fill('0').join(',');
+
+test('a 2.5 MB key over a list of 2,000 parses at once and keeps only the root\'s line', () => {
+  const t = performance.now();
+  const { lines } = parseJSON(`{"${'a'.repeat(2_500_000)}": [${zeros(2000)}]}`);
+  assert.ok(performance.now() - t < 5000, 'parsed in under 5 s');
+  assert.deepEqual([...lines.keys()], ['']);
+});
+
+test('a path is kept up to 256 UTF-16 units, and nothing under one that is dropped', () => {
+  const fits = '\u00e9'.repeat(255), over = '\u00e9'.repeat(256), wide = '\u{1F600}' + 'k'.repeat(253);
+  const { lines } = parseJSON(`{"${fits}": [1], "${over}": {"a": 1}, "${wide}": 1, "round": 1}`);
+  assert.deepEqual([...lines.keys()], ['', `/${fits}`, `/${wide}`, '/round']);
+});
+
+test('a 5 MB file of tiny values keeps only the first 100,000 paths, in file order', () => {
+  const key = 'k'.repeat(240);
+  const t = performance.now();
+  const { lines } = parseJSON(`{"${key}": [${zeros(2_499_000)}], "round": 1}`);
+  assert.ok(performance.now() - t < 5000, 'parsed in under 5 s');
+  assert.equal(LINE_COUNT, 100_000);
+  assert.equal(lines.size, 100_000);
+  assert.equal(lines.get(`/${key}/99997`), 1);
+  assert.equal(lines.has(`/${key}/99998`), false);
+  assert.equal(lines.has('/round'), false);
 });
 
 test('keys keep the file\'s order, numbers too; a repeated key keeps its place and takes the last value', () => {

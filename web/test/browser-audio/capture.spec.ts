@@ -84,6 +84,22 @@ test('closing the page mid-take, then recovering the take on the next open', asy
   expect((await next.evaluate(() => window.harness.recover('reviewkey000'))).takes).toEqual([]);
 });
 
+test('a take is judged on its recorded audio, so a meter starved in a hidden window can\'t make it silent', async ({ page }) => {
+  await open(page);
+  const r = await page.evaluate(() => window.harness.take({ ms: 2500, deafMeter: true }));
+  expect(r.loudLevels, 'the meter heard nothing').toBe(0);
+  expect(r.silent).toBe(false);
+  expect(r.peakDbfs).toBeGreaterThan(-20);
+});
+
+test('when another window deletes the database, the stores let go and then work again', async ({ page }) => {
+  await open(page);
+  const r = await page.evaluate(() => window.harness.dbDeletedElsewhere());
+  expect(r.deleted).toBe('deleted');
+  expect(r.after).toEqual(['put ok', 'meta undefined']);
+  expect(r.left).toEqual(['a-dbtest01#1']);
+});
+
 test('the app database has its four stores, all with out-of-line keys', async ({ page }) => {
   await open(page);
   const shape = await page.evaluate(() => window.harness.dbShape());

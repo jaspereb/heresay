@@ -98,6 +98,7 @@ test.describe('review window', () => {
     await expect(keys.getByRole('row', { name: /Make next version/ })).toContainText('Ctrl+Shift+Enter');
     await expect(keys.getByRole('row', { name: /whole document/ })).toContainText('Shift+N');
     await expect(keys.getByRole('row', { name: /^Undo/ })).toContainText('Ctrl+Z');
+    await expect(keys.getByRole('row', { name: /^Save the note/ }).locator('kbd')).toHaveText('Enter');
     await page.keyboard.press('Escape');
     await menu(page, 'About Heresay');
     const about = page.getByRole('dialog', { name: 'About Heresay' });
@@ -134,7 +135,7 @@ test.describe('send and make next version', () => {
   test('the first Send opens Connect (browser tabs), then copies the PROTOCOL text and shows Message copied', async ({ page }) => {
     await openReview(page);
     await page.getByTestId('send').click();
-    const connect = page.getByRole('dialog', { name: 'Connect an agent' });
+    const connect = page.getByRole('dialog', { name: 'Connect your agent' });
     await expect(connect.getByRole('tab')).toHaveText(['Claude Code', 'Codex', 'Any agent that reads files']);
     await expect(connect.getByRole('tab', { name: 'Claude Code' })).toHaveAttribute('aria-selected', 'true');
     await expect(connect.getByText(/run\s*claude\s*\./)).toBeVisible();
@@ -149,7 +150,7 @@ test.describe('send and make next version', () => {
 
     const copied = page.getByRole('dialog', { name: 'Message copied' });
     await expect(copied.getByTestId('paste-instruction')).toHaveText('Paste it into your agent (Ctrl+V) and press Enter. Replies will appear here.');
-    await expect(copied.getByTestId('where-tip')).toHaveText('If your agent asks where the PDF is: in File Explorer, select it and press Ctrl+Shift+C to copy its full path.');
+    await expect(copied.getByTestId('where-tip')).toHaveText('If your agent asks where the PDF is: in File Explorer, select it and press Ctrl+Shift+C to copy its full path (on Windows 10, Shift + right-click › Copy as path).');
     const sent = (await calls(page, 'copy')).map((c) => c.args[0] as string);
     expect(sent).toEqual([protocolText('Send to agent', { pdfPath: PDF, rootName: 'my-project', folderPath: FOLDER, reviewId: 'h-r1verb3n' })]);
     expect(sent[0]).not.toMatch(/\/Users\/|[A-Z]:\\\\/);
@@ -208,6 +209,50 @@ test.describe('make next version', () => {
     const last = (await calls(page, 'copy'))[1]?.args[0];
     expect(last).toBe(protocolText('Make next version', { pdfPath: PDF, rootName: 'my-project', folderPath: FOLDER, reviewId: 'h-r1verb3n' }));
   });
+
+  test('Message copied after Make version says the version will appear; the replied toast goes on the first decision', async ({ page }) => {
+    await openReview(page);
+    await chooseAgent(page);
+    await page.reload();
+    await expect(rows(page)).toHaveCount(3);
+    await page.getByTestId('send').click();
+    await page.getByRole('dialog', { name: 'Message copied' }).getByRole('button', { name: 'OK' }).click();
+    const replied = page.locator('.toast').filter({ hasText: 'replied' });
+    await expect(replied).toBeVisible({ timeout: 10_000 });
+    await page.locator('body').focus();
+    await page.keyboard.press('j');
+    await page.keyboard.press('a');
+    await expect(replied).toHaveCount(0);
+    await page.keyboard.press('Shift+A');
+    await page.getByTestId('make-version').click();
+    await expect(page.getByRole('dialog', { name: 'Message copied' }).getByTestId('paste-instruction'))
+      .toHaveText('Paste it into your agent (Ctrl+V) and press Enter. Version 2 will appear here.');
+  });
+
+  test('at 800 px the sidebar fits, and J moves nothing sideways', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 700 });
+    await openReview(page);
+    await chooseAgent(page);
+    await page.evaluate(() => localStorage.setItem('heresay.copiedSheetHidden', 'true'));
+    await page.reload();
+    await expect(rows(page)).toHaveCount(3);
+    await sendAndGetChanges(page);
+    const sideways = () => page.evaluate(() => {
+      const out: string[] = [];
+      const sb = document.querySelector('.sidebar') as HTMLElement;
+      if (sb.scrollWidth > sb.clientWidth + 1) out.push(`sidebar ${sb.scrollWidth} > ${sb.clientWidth}`);
+      for (let el: Element | null = sb; el; el = el.parentElement) if (el.scrollLeft) out.push(`${el.className || el.tagName} scrollLeft ${el.scrollLeft}`);
+      for (const el of document.querySelectorAll('.sidebar *')) {
+        const r = el.getBoundingClientRect();
+        if (r.width && r.right > window.innerWidth + 1) out.push(`${(el as HTMLElement).className} ends at ${Math.round(r.right)}`);
+      }
+      return out;
+    });
+    expect(await sideways()).toEqual([]);
+    await page.keyboard.press('j');
+    await page.keyboard.press('j');
+    expect(await sideways()).toEqual([]);
+  });
 });
 
 test.describe('recording and speech', () => {
@@ -216,8 +261,13 @@ test.describe('recording and speech', () => {
     await clickPage(page, 0.3, 0.45);
     const primer = page.getByRole('dialog', { name: 'Heresay uses the microphone' });
     await expect(primer.getByText('Heresay records your notes with the microphone. Speech becomes text on this computer.')).toBeVisible();
+    // Nothing records until Continue: the new note is a plain draft, not "● Recording 0:00".
+    await expect(page.locator('.sb-list')).not.toContainText('Recording');
+    expect((await calls(page, 'record')).length).toBe(0);
     await primer.getByRole('button', { name: 'Continue' }).click();
     await expect(page.locator('.rec-pill')).toBeVisible();
+    // This computer's keys (a Windows keyboard here).
+    await expect(page.locator('.rec-pill .keys')).toHaveText(/^Enter Save\s*Esc Cancel\s*or click the next spot$/);
     await page.waitForTimeout(300);
     await page.keyboard.press('Enter');
     await expect(page.locator('.sb-list')).toContainText('Change the closing date to 14 March.');
@@ -244,14 +294,13 @@ test.describe('recording and speech', () => {
     const n = page.locator('.notice').filter({ hasText: 'Speech needs a one-time download from your browser. Type for now, or download it.' });
     await expect(n).toBeVisible();
     expect(await calls(page, 'installSpeech')).toEqual([]);
-    // A take before the pack arrives gets no words.
+    // A take before the pack arrives waits for it (SPEC-2 §4.10.4): Transcribing…, not the failure line.
     await clickPage(page, 0.3, 0.45);
     await expect(page.locator('.rec-pill')).toBeVisible();
     await page.waitForTimeout(200);
     await page.keyboard.press('Enter');
-    await expect(page.getByTestId('speech-failed')).toContainText("Couldn't turn this recording into text. Type what you said.");
-    await expect(page.getByTestId('speech-failed').getByRole('button', { name: 'Play' })).toBeVisible();
-    await expect(page.getByTestId('speech-failed').getByRole('button', { name: 'Type' })).toBeVisible();
+    await expect(page.getByTestId('note-text')).toHaveAttribute('placeholder', 'Transcribing…');
+    await expect(page.getByTestId('speech-failed')).toHaveCount(0);
     await page.evaluate(() => { if (window.stubConfig) window.stubConfig.transcript = 'Words after the download.'; });
     await n.getByRole('button', { name: 'Download' }).click();
     await expect(page.locator('.notice').filter({ hasText: 'Downloading speech… You can keep typing.' })).toBeVisible();
@@ -280,9 +329,15 @@ test.describe('recording and speech', () => {
     await expect.poll(async () => (await calls(page, 'audioSrc')).length).toBe(1);
   });
 
+  test('the microphone’s name loses Windows’ "Default - " and is quoted', async ({ page }) => {
+    await openReview(page, { silent: true, device: 'Default - Microphone (Realtek(R) Audio)' });
+    await clickPage(page, 0.3, 0.45);
+    await expect(page.locator('.rec-pill')).toContainText('Not hearing anything. Check the microphone "Microphone (Realtek(R) Audio)".', { timeout: 8000 });
+  });
+
   test('a take cut off when the page closed comes back', async ({ page }) => {
     await openReview(page, { recover: true });
-    await expect(page.getByTestId('notices')).toContainText('Recovered a recording from last time.');
+    await expect(page.getByTestId('notices')).toContainText(/Recovered a recording from last time, in note \d+\./);
     await expect(rows(page).nth(2)).toContainText('Change the closing date to 14 March.');
   });
 });
@@ -305,8 +360,12 @@ test.describe('the page and the folder', () => {
     await page.locator('.sb-list .row').first().getByTestId('row-main').click();
     await page.getByTestId('note-text').fill('Wrong date. We start on the 14th.');
     await page.keyboard.press('Enter');
-    const n = page.locator('.notice').filter({ hasText: 'Heresay lost access to the folder "my-project". Your notes are kept in memory.' });
+    const n = page.locator('.notice').filter({ hasText: 'Heresay lost access to the folder "my-project". Your notes are safe while this window stays open.' });
     await expect(n).toBeVisible({ timeout: 8000 });
+    // The footer agrees with the toolbar.
+    await expect(page.locator('.toolbar')).toContainText('Not saved');
+    await expect(page.getByTestId('save-line')).toContainText('Not saved');
+    await expect(page.getByTestId('save-line')).not.toContainText('Saved next to the PDF');
     await n.getByRole('button', { name: 'Allow' }).click();
     await expect(n).toBeHidden();
     await expect(announcer(page)).toContainText('Folder allowed.');

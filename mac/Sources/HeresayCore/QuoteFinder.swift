@@ -176,7 +176,7 @@ public final class PageTexts: @unchecked Sendable {
     static func string(_ u: [UInt16], _ r: Range<Int>) -> String { String(decoding: u[r], as: UTF16.self) }
 
     static func clean(_ s: String) -> String {
-        s.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\t", with: " ")
+        s.replacingOccurrences(of: "\r\n", with: " ", options: .literal).replacingOccurrences(of: "\n", with: " ", options: .literal)
+            .replacingOccurrences(of: "\t", with: " ", options: .literal)
     }
 }

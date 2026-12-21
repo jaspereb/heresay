@@ -6,11 +6,47 @@ import type { FsDir } from './contracts.ts';
 import { CHECK_FILE, MAX_PDF_BYTES } from './names.ts';
 import { LIMITS } from '../../protocol/types.ts';
 import {
-  dirOrNull, fail, kindOf, makeDirs, moveEntry, readBytes, readFileBytes, removeIfThere, sameBytes, sha256, stampOf,
-  writeBytes, writeText, type WriteOptions,
+  dirOrNull, fail, filesMatching, kindOf, makeDirs, moveEntry, readBytes, readFileBytes, removeIfEmpty, removeIfThere,
+  sameBytes, sha256, stampOf, writeBytes, writeText, type WriteOptions,
 } from './fsutil.ts';
 
 const NEXT = '.next';
+/** The files staging writes into .next/, and the swap files a stop part way leaves. */
+const NEXT_FILE = /^(round\.json|document\.pdf|notes\.json|text\.json)((\.[0-9]+)?\.crswap)?$/;
+/** crops/<note id>.png, and the swap files a stopped crop write leaves. */
+const CROP_FILE = /^n-[0-9a-z]{8}\.png$/;
+const CROP_SWAP = /^n-[0-9a-z]{8}\.png(\.[0-9]+)?\.crswap$/;
+
+/**
+ * Removes .next/ by name (SECURITY-2 §5): round.json first, so a stop part way never looks like finished staging, then
+ * the other files staging writes and their swap files, then the folder if that left it empty. Anything else in it
+ * stays. Never a recursive remove.
+ */
+export async function clearNext(folder: FsDir): Promise<void> {
+  const kind = await kindOf(folder, NEXT);
+  if (kind === 'missing') return;
+  const next = kind === 'directory' ? await dirOrNull(folder, NEXT) : null;
+  if (next) {
+    const names = await filesMatching(next, NEXT_FILE);
+    if (names.includes('round.json')) await removeIfThere(next, 'round.json');
+    for (const n of names) if (n !== 'round.json') await removeIfThere(next, n);
+  }
+  await removeIfEmpty(folder, NEXT);
+}
+
+/** Moves the crops into the old round's crops/, drops the swap files a stopped crop write left, and removes crops/
+ *  when that empties it. Anything else in crops/ stays where it is. */
+async function moveCrops(folder: FsDir, old: FsDir, o?: WriteOptions): Promise<void> {
+  const crops = await dirOrNull(folder, 'crops');
+  if (!crops) return;
+  const pngs = await filesMatching(crops, CROP_FILE);
+  if (pngs.length > 0) {
+    const dst = await makeDirs(old, ['crops']);
+    for (const n of pngs) await moveEntry(crops, n, dst, n, o);
+  }
+  for (const n of await filesMatching(crops, CROP_SWAP)) await removeIfThere(crops, n);
+  await removeIfEmpty(folder, 'crops');
+}
 
 /** Reads `.next/round.json`: {"from": N, "to": N+1}. Throws E_IO when it's there but broken; null when it's missing. */
 export async function stagedRound(folder: FsDir): Promise<{ from: number; to: number } | null> {
@@ -37,7 +73,7 @@ export async function stagedRound(folder: FsDir): Promise<{ from: number; to: nu
  */
 export async function stageRound(folder: FsDir, live: () => Promise<Uint8Array>, sha: string, notesJson: string,
   textJson: string, from: number, o?: WriteOptions): Promise<void> {
-  await removeIfThere(folder, NEXT, true);
+  await clearNext(folder);
   const next = await makeDirs(folder, [NEXT]);
   try {
     const pdf = await live();
@@ -49,7 +85,7 @@ export async function stageRound(folder: FsDir, live: () => Promise<Uint8Array>,
     await writeText(next, 'text.json', textJson, o);
     await writeText(next, 'round.json', `{"from":${from},"to":${from + 1}}`, o);
   } catch (e) {
-    await removeIfThere(folder, NEXT, true).catch(() => {});
+    await clearNext(folder).catch(() => {});
     throw e;
   }
 }
@@ -64,8 +100,10 @@ async function isArriving(folder: FsDir, next: FsDir, name: string): Promise<boo
 
 /**
  * The swap after staging, as finishRoundStart in Swift, plus the browser's own last steps: delete check.json (it
- * describes the old round) and rewrite AGENT-INSTRUCTIONS.md (`writeFolderFiles`), then remove .next/. Safe to run
- * again after a stop at any point. Does nothing when .next/round.json isn't there.
+ * describes the old round) and rewrite AGENT-INSTRUCTIONS.md (`writeFolderFiles`), then remove .next/. Those last
+ * steps come after the new notes.json has landed, so the round has begun: they are best effort, and a failure there
+ * doesn't fail the round start (BUGS-2 §1). Safe to run again after a stop at any point. Does nothing when
+ * .next/round.json isn't there.
  */
 export async function finishRoundStart(folder: FsDir, writeFolderFiles: () => Promise<void>, o?: WriteOptions): Promise<boolean> {
   const staged = await stagedRound(folder);
@@ -84,6 +122,10 @@ export async function finishRoundStart(folder: FsDir, writeFolderFiles: () => Pr
     ['notes.json', notesStaged]];
   for (const [name, go] of moves) {
     if (!go || (await kindOf(folder, name)) === 'missing') continue;
+    if (name === 'crops') {
+      await moveCrops(folder, old, o);
+      continue;
+    }
     // The new round's copy already on its way in (empty, or the same as the staged one): the old one is in history
     // already. Leave it for the move in below.
     if ((name === 'text.json' || name === 'notes.json') && (await isArriving(folder, next, name))) continue;
@@ -92,9 +134,9 @@ export async function finishRoundStart(folder: FsDir, writeFolderFiles: () => Pr
   if (textStaged) await moveEntry(next, 'text.json', folder, 'text.json', o);
   // notes.json last: the moment it lands, the new round has begun.
   if (notesStaged) await moveEntry(next, 'notes.json', folder, 'notes.json', o);
-  await removeIfThere(folder, CHECK_FILE);
-  await writeFolderFiles();
-  await removeIfThere(folder, NEXT, true);
+  await removeIfThere(folder, CHECK_FILE).catch(() => {});
+  await writeFolderFiles().catch(() => {});
+  await clearNext(folder).catch(() => {});
   return true;
 }
 

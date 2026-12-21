@@ -63,18 +63,44 @@ export async function kindOf(dir: FsDir, name: string): Promise<'missing' | 'fil
   }
 }
 
-/** Makes (or opens) the folders `path` below `dir`. */
+/**
+ * Opens the folders `path` below `dir`, making the ones that are missing. A folder made here must then show up as a
+ * folder in its parent's listing, or it's refused with E_IO: Chrome hides links from listings and from opening, but
+ * asking for one with create may follow it to a folder the user never allowed (SECURITY-2 §4).
+ */
 export async function makeDirs(dir: FsDir, path: readonly string[]): Promise<FsDir> {
   let d = dir;
-  for (const name of path) {
-    try {
-      d = await d.getDirectoryHandle(name, { create: true });
-    } catch (e) {
-      if (isTypeMismatch(e)) throw fail('E_IO', `${name} is a file, not a folder`);
-      throw asProtocol(e, name);
-    }
-  }
+  for (const name of path) d = await openOrMakeDir(d, name);
   return d;
+}
+
+async function openOrMakeDir(parent: FsDir, name: string): Promise<FsDir> {
+  try {
+    return await parent.getDirectoryHandle(name);
+  } catch (e) {
+    if (isTypeMismatch(e)) throw fail('E_IO', `${name} is a file, not a folder`);
+    if (!isNotFound(e)) throw asProtocol(e, name);
+  }
+  let made: FsDir;
+  try {
+    made = await parent.getDirectoryHandle(name, { create: true });
+  } catch (e) {
+    if (isTypeMismatch(e)) throw fail('E_IO', `${name} is a file, not a folder`);
+    throw asProtocol(e, name);
+  }
+  if (!(await listedAsFolder(parent, name))) {
+    throw fail('E_IO', `${name} isn't an ordinary folder (it may be a link), so Heresay won't use it`);
+  }
+  return made;
+}
+
+async function listedAsFolder(parent: FsDir, name: string): Promise<boolean> {
+  try {
+    for await (const [n, entry] of parent.entries()) if (n === name) return entry.kind === 'directory';
+  } catch (e) {
+    throw asProtocol(e, `couldn't list ${parent.name}`);
+  }
+  return false;
 }
 
 /** A file's bytes, refusing more than `max` before reading any (ARCH-2 §6.2). */
@@ -158,14 +184,36 @@ export async function writeBytes(dir: FsDir, name: string, data: Uint8Array | Bl
 export const writeText = (dir: FsDir, name: string, text: string, o?: WriteOptions): Promise<void> =>
   writeBytes(dir, name, new TextEncoder().encode(text), o);
 
-/** Removes `name` from `dir` if it's there. */
-export async function removeIfThere(dir: FsDir, name: string, recursive = false): Promise<void> {
+/** Removes the file (or empty folder) `name` from `dir` if it's there. Never recursive: a recursive remove could
+ *  follow a link or junction out of the folder (SECURITY-2 §5). */
+export async function removeIfThere(dir: FsDir, name: string): Promise<void> {
   try {
-    await dir.removeEntry(name, recursive ? { recursive: true } : undefined);
+    await dir.removeEntry(name);
   } catch (e) {
     if (isNotFound(e)) return;
     throw asProtocol(e, `couldn't remove ${name}`);
   }
+}
+
+/** Removes the folder `name` from `dir` when it's empty; leaves it, and whatever is in it, otherwise. */
+export async function removeIfEmpty(dir: FsDir, name: string): Promise<void> {
+  try {
+    await dir.removeEntry(name);
+  } catch (e) {
+    if (isNotFound(e) || nameOf(e) === 'InvalidModificationError') return;
+    throw asProtocol(e, `couldn't remove ${name}`);
+  }
+}
+
+/** The names of the files in `dir` that match `pattern`, swap files included. */
+export async function filesMatching(dir: FsDir, pattern: RegExp): Promise<string[]> {
+  const names: string[] = [];
+  try {
+    for await (const [name, entry] of dir.entries()) if (entry.kind === 'file' && pattern.test(name)) names.push(name);
+  } catch (e) {
+    throw asProtocol(e, `couldn't list ${dir.name}`);
+  }
+  return names.sort();
 }
 
 /** Every entry of `dir` except swap files (*.crswap: the browser's writes in progress, or a crash's leftovers). */
@@ -203,25 +251,19 @@ export async function sameBytes(a: FsDir, aName: string, b: FsDir, bName: string
 }
 
 /**
- * Moves `name` from `srcDir` to `dstDir` by copy then remove (folders such as crops/ can't be moved: ARCH-2 §6.4).
- * Safe to run again after a stop at any point (PROTOCOL.md §13.1): only the source → copy, then remove; only the
- * target → done; both → remove the source once the target holds the same bytes, else copy again first. (The copy
- * itself is atomic, but asking for the target with create makes an empty file at once, so a target that exists isn't
- * necessarily whole.) A folder is moved file by file, the same way, and removed once it's empty.
+ * Moves the file `name` from `srcDir` to `dstDir` by copy then remove (a browser can't rename: ARCH-2 §6.4). Safe to
+ * run again after a stop at any point (PROTOCOL.md §13.1): only the source → copy, then remove; only the target →
+ * done; both → remove the source once the target holds the same bytes, else copy again first. (The copy itself is
+ * atomic, but asking for the target with create makes an empty file at once, so a target that exists isn't
+ * necessarily whole.) Folders aren't moved here: move their known files one by one.
  */
 export async function moveEntry(srcDir: FsDir, name: string, dstDir: FsDir, dstName = name, o?: WriteOptions): Promise<void> {
   const kind = await kindOf(srcDir, name);
   if (kind === 'missing') return;
-  if (kind === 'file') {
-    const src = (await fileOrNull(srcDir, name))!;
-    if (!(await sameBytes(srcDir, name, dstDir, dstName))) await copyFile(src, dstDir, dstName, o);
-    await removeIfThere(srcDir, name);
-    return;
-  }
-  const src = (await dirOrNull(srcDir, name))!;
-  const dst = await makeDirs(dstDir, [dstName]);
-  for (const [child] of await listEntries(src)) await moveEntry(src, child, dst, child, o);
-  await removeIfThere(srcDir, name, true);
+  if (kind === 'directory') throw fail('E_IO', `${name} is a folder`);
+  const src = (await fileOrNull(srcDir, name))!;
+  if (!(await sameBytes(srcDir, name, dstDir, dstName))) await copyFile(src, dstDir, dstName, o);
+  await removeIfThere(srcDir, name);
 }
 
 // ---- Hashing ----

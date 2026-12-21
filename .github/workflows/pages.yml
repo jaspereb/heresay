@@ -1,8 +1,11 @@
 name: pages
 
 # Builds dist/site (the landing page, the demo, /install/, /windows/ and /licenses/) from main, and the browser app
-# (/app/) from the latest published release tag, then deploys it to GitHub Pages. A push to main never changes the app
-# people use (ARCH-2 §17). It runs again when a release is published, so the download line and /app/ follow it.
+# (/app/) from the published release with the highest version (not GitHub's "latest" flag: a 2.0.x fix tagged after
+# 2.1 must not roll installed apps back), then deploys it to GitHub Pages. A push to main never changes the app people
+# use (ARCH-2 §17). release.yml starts this workflow after it publishes (a release published by a workflow's token
+# fires no release event); the release trigger covers releases published by hand. So the download line and /app/
+# follow every release.
 # After the deploy, a headless browser checks /app/: the start screen shows, the service worker registers, and the
 # page breaks no rule of its Content-Security-Policy.
 
@@ -56,16 +59,27 @@ jobs:
       - name: Install (no install scripts)
         run: npm ci --ignore-scripts
 
-      - name: Read the latest release (version, disk image size and tag)
+      - name: Read the newest release (version, disk image size and tag)
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view --repo "$GITHUB_REPOSITORY" --json tagName,assets > "$RUNNER_TEMP/release.json"; then
+          # The highest vX.Y.Z among published releases that aren't drafts or pre-releases.
+          gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 200 \
+            --json tagName,isDraft,isPrerelease > "$RUNNER_TEMP/releases.json" || echo '[]' > "$RUNNER_TEMP/releases.json"
+          TAG=$(node -e '
+            const list = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const tags = list.filter((r) => !r.isDraft && !r.isPrerelease && /^v\d+\.\d+\.\d+$/.test(r.tagName ?? ""))
+              .map((r) => ({ tag: r.tagName, v: r.tagName.slice(1).split(".").map(Number) }));
+            tags.sort((a, b) => a.v[0] - b.v[0] || a.v[1] - b.v[1] || a.v[2] - b.v[2]);
+            process.stdout.write(tags.at(-1)?.tag ?? "");
+          ' "$RUNNER_TEMP/releases.json")
+          if [ -n "$TAG" ]; then
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,assets > "$RUNNER_TEMP/release.json"
+          else
             echo "No release yet: the site says 'The latest version'."
             echo '{}' > "$RUNNER_TEMP/release.json"
           fi
-          TAG=$(node -p 'const t = require(process.argv[1]).tagName; /^v\d+\.\d+\.\d+$/.test(t ?? "") ? t : ""' "$RUNNER_TEMP/release.json")
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Check out the release
@@ -92,7 +106,7 @@ jobs:
             echo "has_app=true" >> "$GITHUB_OUTPUT"
             echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::The latest release (${TAG:-none}) has no browser app, so the site goes out without /app/."
+            echo "::warning::The newest release (${TAG:-none}) has no browser app, so the site goes out without /app/."
             echo "dir=none" >> "$GITHUB_OUTPUT"
             echo "has_app=false" >> "$GITHUB_OUTPUT"
           fi

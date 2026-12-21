@@ -17,7 +17,8 @@ export async function startApp(host: Host): Promise<void> {
   document.body.append(live);
   mountAnnouncer(live);
   document.documentElement.classList.add(`host-${host.kind}`);
-  useKeys(host.kind);
+  // Ctrl keys (Windows, Linux) are wider than ⌘: app.css lays the big buttons out for them.
+  if (!useKeys(host.kind).mac) document.documentElement.classList.add('keys-pc');
   root.replaceChildren(h('div.loading', { role: 'status' }, 'Opening…'));
 
   let hello: Hello;

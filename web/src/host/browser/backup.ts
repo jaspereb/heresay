@@ -1,7 +1,10 @@
 // Backups of review folders in the origin's private file system (OPFS), the browser's twin of ReviewBackup.swift
-// (ARCH-2 §6.6): the folder minus crops/, .next/, .agent.lock, check.json and swap files, mirrored to
-// backups/<review id>-<first 8 hex of SHA-256 of the folder's identity>/. An agent's build that deletes the notes
-// folder loses nothing: the poller puts it back.
+// (ARCH-2 §6.6), mirrored to backups/<review id>-<first 8 hex of SHA-256 of the folder's identity>/. Only the
+// protocol's own files are copied (SECURITY-2 §2): notes.json, text.json, agent.json, AGENT-INSTRUCTIONS.md,
+// .gitignore, audio/<id>.m4a|webm and history/round-N/ (document.pdf, the three JSON files and crops/). The current
+// crops/ is left out, as the Mac leaves it out: the page makes crops again. Anything else an agent or a build puts in
+// the folder is never walked or copied. An agent's build that
+// deletes the notes folder loses nothing: the poller puts it back.
 //
 // The identity is "<root key>/<path inside the root>/<name>.heresay": a page can't see full paths, so the random key of
 // the allowed folder stands in for where it is on disk.
@@ -14,12 +17,18 @@ import {
 
 /** The backup's own record: whose folder it is, and the stamp of every file it holds. */
 const RECORD = '.backup.json';
-/** Never mirrored: big and remade (crops), work in progress, or the app's own report that is remade at open. */
-const SKIP_TOP = new Set(['crops', '.next', '.agent.lock', 'check.json']);
 /** Top-level files that may legitimately disappear; notes.json is never removed from a backup. */
 const MIRRORED_TOP = ['text.json', 'agent.json', 'AGENT-INSTRUCTIONS.md', '.gitignore'];
+const TOP_FILE = /^(notes\.json|text\.json|agent\.json|AGENT-INSTRUCTIONS\.md|\.gitignore)$/;
+const CROP_FILE = /^n-[0-9a-z]{8}\.png$/;
+const AUDIO_FILE = /^(n-[0-9a-z]{8}-[1-9][0-9]{0,3}|u-[0-9a-z]{8})\.(m4a|webm)$/;
+const ROUND_DIR = /^round-[1-9][0-9]{0,5}$/;
+const ROUND_FILE = /^(document\.pdf|notes\.json|text\.json|agent\.json)$/;
 
-interface Record { format: 1; folder: string; pdf: string; files: { [rel: string]: string } }
+/** The size caps: a file over `maxFileBytes`, or one that would take the backup past `maxTotalBytes`, is skipped and
+ *  reported once. */
+export interface BackupLimits { maxFileBytes: number; maxTotalBytes: number }
+export const BACKUP_LIMITS: BackupLimits = { maxFileBytes: 128 << 20, maxTotalBytes: 1 << 30 };
 
 /** "<review id>-<first 8 hex of SHA-256 of identity>". */
 export async function backupName(reviewId: string, identity: string): Promise<string | null> {
@@ -27,18 +36,23 @@ export async function backupName(reviewId: string, identity: string): Promise<st
   return `${reviewId}-${(await sha256(identity)).slice(0, 8)}`;
 }
 
-/** Relative paths of the files under `root`, skipping swap files, leftover temporary files and `skipTop`. */
-async function filesIn(root: FsDir, skipTop: ReadonlySet<string>): Promise<string[]> {
+/** Relative paths of the protocol's own files under `root`, most important first. Swap files never match. */
+async function protocolFiles(root: FsDir): Promise<string[]> {
   const out: string[] = [];
-  const walk = async (dir: FsDir, prefix: string): Promise<void> => {
-    for (const [name, entry] of await listEntries(dir)) {
-      if (prefix === '' && skipTop.has(name)) continue;
-      if (name.startsWith('.') && name.includes('.tmp-')) continue;
-      if (entry.kind === 'file') out.push(prefix + name);
-      else await walk(entry, `${prefix}${name}/`);
-    }
+  const files = async (dir: FsDir | null, prefix: string, pattern: RegExp): Promise<void> => {
+    if (!dir) return;
+    for (const [name, entry] of await listEntries(dir)) if (entry.kind === 'file' && pattern.test(name)) out.push(prefix + name);
   };
-  await walk(root, '');
+  await files(root, '', TOP_FILE);
+  await files(await dirOrNull(root, 'audio'), 'audio/', AUDIO_FILE);
+  const history = await dirOrNull(root, 'history');
+  if (history) {
+    for (const [name, entry] of await listEntries(history)) {
+      if (entry.kind !== 'directory' || !ROUND_DIR.test(name)) continue;
+      await files(entry, `history/${name}/`, ROUND_FILE);
+      await files(await dirOrNull(entry, 'crops'), `history/${name}/crops/`, CROP_FILE);
+    }
+  }
   return out;
 }
 
@@ -53,16 +67,22 @@ async function at(root: FsDir, rel: string, create: boolean): Promise<{ dir: FsD
   return { dir, name };
 }
 
+interface Record { format: 1; folder: string; pdf: string; files: { [rel: string]: string } }
+
 export class Backups {
   readonly #root: () => Promise<FsDir>;
   readonly #log: (message: string) => void;
+  readonly #limits: BackupLimits;
   /** Set after the storage is full: backups stop for this session (logged once). */
   #off = false;
+  /** Files already reported as too big, so each is reported once. */
+  readonly #reported = new Set<string>();
 
   /** `root`: the origin's private file system (navigator.storage.getDirectory()). */
-  constructor(root: () => Promise<FsDir>, log: (message: string) => void = m => console.warn(m)) {
+  constructor(root: () => Promise<FsDir>, log: (message: string) => void = m => console.warn(m), limits: Partial<BackupLimits> = {}) {
     this.#root = root;
     this.#log = log;
+    this.#limits = { ...BACKUP_LIMITS, ...limits };
   }
 
   get off(): boolean { return this.#off; }
@@ -70,8 +90,8 @@ export class Backups {
   async #backups(): Promise<FsDir> { return makeDirs(await this.#root(), [OPFS_BACKUPS]); }
 
   /**
-   * Mirrors `folder` into its backup. Copies only what changed (by size and modification time). Does nothing while
-   * notes.json is missing, so a half-deleted folder never wipes the backup.
+   * Mirrors the protocol's own files of `folder` into its backup. Copies only what changed (by size and modification
+   * time). Does nothing while notes.json is missing, so a half-deleted folder never wipes the backup.
    */
   async backup(folder: FsDir, reviewId: string, identity: string, pdfName: string): Promise<void> {
     if (this.#off) return;
@@ -81,17 +101,23 @@ export class Backups {
       const dest = await makeDirs(await this.#backups(), [name]);
       const record = await readRecord(dest);
       const seen = new Set<string>();
-      for (const rel of await filesIn(folder, SKIP_TOP)) {
-        if (rel.endsWith('.caf')) continue;
+      let total = 0;
+      for (const rel of await protocolFiles(folder)) {
         seen.add(rel);
         const src = await at(folder, rel, false);
         const file = src && (await fileOrNull(src.dir, src.name));
         if (!file) continue;
-        let stamp: string;
+        let size: number, stamp: string;
         try {
           const f = await file.getFile();
+          size = f.size;
           stamp = `${f.size}:${f.lastModified}`;
         } catch { continue; } // gone since the listing
+        if (size > this.#limits.maxFileBytes || total + size > this.#limits.maxTotalBytes) {
+          this.#tooBig(`${name}/${rel}`, rel, size);
+          continue;
+        }
+        total += size;
         const dst = (await at(dest, rel, true))!;
         if (record.files[rel] === stamp && (await fileOrNull(dst.dir, dst.name))) continue;
         await copyFile(file, dst.dir, dst.name);
@@ -112,22 +138,37 @@ export class Backups {
     }
   }
 
-  /** The backup made from the folder with this identity, or null. */
-  async find(identity: string): Promise<FsDir | null> {
+  #tooBig(key: string, rel: string, size: number): void {
+    if (this.#reported.has(key)) return;
+    this.#reported.add(key);
+    this.#log(`Heresay didn't back up ${rel}: at ${Math.ceil(size / (1 << 20))} MB it's over the backup's size limit.`);
+  }
+
+  /**
+   * The backup made from the folder with this identity, or null. Failing that, a backup of the review `reviewId` (the
+   * record's last review id) made for a PDF named `pdfName`: the same folder reached through another allowed folder,
+   * which gives it another identity (BUGS-2 §4).
+   */
+  async find(identity: string, reviewId?: string | null, pdfName?: string): Promise<FsDir | null> {
     const key = `-${(await sha256(identity)).slice(0, 8)}`;
     let backups: FsDir;
     try { backups = await this.#backups(); } catch { return null; }
+    let fallback: FsDir | null = null;
     for (const [name, entry] of await listEntries(backups)) {
-      if (entry.kind !== 'directory' || !name.endsWith(key) || !ID.review.test(name.slice(0, -key.length))) continue;
-      if ((await readRecord(entry)).folder === identity) return entry;
+      if (entry.kind !== 'directory' || !/^h-[0-9a-z]{8}-[0-9a-f]{8}$/.test(name)) continue;
+      if (name.endsWith(key)) {
+        if ((await readRecord(entry)).folder === identity) return entry;
+      } else if (!fallback && reviewId && pdfName !== undefined && name.startsWith(`${reviewId}-`)) {
+        if ((await readRecord(entry)).pdf === pdfName) fallback = entry;
+      }
     }
-    return null;
+    return fallback;
   }
 
-  /** Copies every file of `backup` that is missing from `folder`. True when anything was copied. */
+  /** Copies every protocol file of `backup` that is missing from `folder`. True when anything was copied. */
   async restoreMissing(folder: FsDir, backup: FsDir): Promise<boolean> {
     let restored = false;
-    for (const rel of await filesIn(backup, new Set([RECORD]))) {
+    for (const rel of await protocolFiles(backup)) {
       const dst = await at(folder, rel, false).catch(() => null);
       if (dst && (await fileOrNull(dst.dir, dst.name).catch(() => null))) continue;
       try {

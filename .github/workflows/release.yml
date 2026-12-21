@@ -3,7 +3,8 @@ name: release
 # Push a tag such as v0.1.0 (it must match package.json) to build, test and publish Heresay.dmg, Heresay-mac.zip,
 # Heresay-web-<version>.zip (the browser app's exact files, as GitHub Pages serves them at /app/ once pages.yml has
 # run for this release) and SHA256SUMS.txt, with build provenance. Developer ID signing and notarization run only when
-# the secrets exist in the `release` environment; without them the app is signed ad hoc.
+# the secrets exist in the `release` environment; without them the app is signed ad hoc. After publishing it starts
+# pages.yml, which rebuilds /app/ and the site's download line from the new release.
 
 on:
   push:
@@ -131,6 +132,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      actions: write # to start pages.yml once the release is out
     env:
       TAG: ${{ github.ref_name }}
       SIGNED: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.NOTARY_KEY_P8_BASE64 != '' }}
@@ -300,3 +302,11 @@ jobs:
           gh release create "$TAG" --verify-tag --draft --title "Heresay $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
           gh release upload "$TAG" dist/Heresay.dmg dist/Heresay-mac.zip "dist/Heresay-web-$VERSION.zip" dist/SHA256SUMS.txt
           gh release edit "$TAG" --draft=false --latest
+
+      # GitHub starts no workflow for a release published with the workflow's own token, so pages.yml's release trigger
+      # never fires here (it still covers releases published by hand). Without this, /app/ keeps serving the old version.
+      - name: Redeploy the site and the browser app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref "${DEFAULT_BRANCH:-main}"

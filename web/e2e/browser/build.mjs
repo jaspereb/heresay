@@ -52,7 +52,6 @@ await esbuild.build({
 });
 cpSync(join(app, 'app-css.css'), join(app, 'app.css'));
 rmSync(join(app, 'app-css.css'));
-await esbuild.build({ ...common, entryPoints: [join(root, 'web', 'src', 'sw.ts')], outfile: join(app, 'sw.js') });
 
 cpSync(join(demo, 'pdfjs'), join(app, 'pdfjs'), { recursive: true });
 cpSync(join(demo, 'sample'), join(app, 'sample'), { recursive: true });
@@ -78,5 +77,9 @@ const walk = (dir) => {
   }
 };
 walk(app);
-writeFileSync(join(app, 'app-files.json'), JSON.stringify({ version, files: Object.fromEntries(Object.entries(files).sort()) }, null, 1));
+const sorted = Object.fromEntries(Object.entries(files).sort());
+writeFileSync(join(app, 'app-files.json'), JSON.stringify({ version, files: sorted }, null, 1));
+// sw.js last, with the list built in, as scripts/build-web.mjs does (the service worker serves only those bytes).
+await esbuild.build({ ...common, format: 'iife', define: { ...common.define, __HERESAY_APP_FILES__: JSON.stringify(sorted) },
+  entryPoints: [join(root, 'web', 'src', 'sw.ts')], outfile: join(app, 'sw.js') });
 console.log(`stub app ${version}: ${Object.keys(files).length + 2} files in ${relative(root, app) || app}`);

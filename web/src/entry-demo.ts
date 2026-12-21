@@ -3,6 +3,7 @@
 // Start round 2, and a screenshot instead of the app on phones.
 import { startApp } from './main.ts';
 import { createDemoHost } from './host/demo.ts';
+import { onMac } from './ui/keys.ts';
 
 const DOWNLOAD = 'https://github.com/jaspereb/heresay/releases/latest/download/Heresay.dmg';
 /** The browser app sits beside the demo on the site (dist/site/app/), so a relative link works wherever it's served. */
@@ -64,10 +65,14 @@ function addStyles(): void {
   document.body.classList.add('demo');
 }
 
+/** Windows and Linux visitors also get the browser app, and its help rather than the Mac's (SPEC-2 §8). */
+const PC = !onMac();
+
 function strip(): HTMLElement {
   return el('div', { class: 'demo-strip', role: 'note', 'aria-label': 'About this demo' },
     el('a', { class: 'mark', href: '../', 'aria-label': 'Heresay home' }, 'heresay'),
     el('span', { class: 'what' }, 'Demo · The agent is a script, not AI · Nothing you do leaves this tab'),
+    ...(PC ? [el('a', { href: APP }, 'Open in Edge or Chrome')] : []),
     el('a', { href: DOWNLOAD }, 'Download for Mac'));
 }
 
@@ -80,9 +85,10 @@ function endCard(): void {
     el('h2', { id: 'demo-end-title' }, 'That’s the whole loop.'),
     el('p', {}, 'In the app you speak your notes, and your own agent replies: Claude, Codex or any agent that reads files.'),
     el('div', { class: 'row' },
-      el('a', { class: 'primary', href: DOWNLOAD }, 'Download for Mac'),
-      el('a', { class: 'primary', href: APP }, 'Open in Edge or Chrome'),
-      el('a', { class: 'secondary', href: '../install/#connect' }, 'Connect your agent')));
+      ...(PC
+        ? [el('a', { class: 'primary', href: APP }, 'Open in Edge or Chrome'), el('a', { class: 'primary', href: DOWNLOAD }, 'Download for Mac')]
+        : [el('a', { class: 'primary', href: DOWNLOAD }, 'Download for Mac'), el('a', { class: 'primary', href: APP }, 'Open in Edge or Chrome')]),
+      el('a', { class: 'secondary', href: PC ? '../windows/#connect' : '../install/#connect' }, 'Connect your agent')));
   close.addEventListener('click', () => card.remove());
   // Let the Check list land first.
   setTimeout(() => {

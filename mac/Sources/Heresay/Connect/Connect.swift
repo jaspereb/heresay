@@ -58,14 +58,17 @@ enum Connect {
         return data.map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
-    /// Double quotes for a shell, so a path with spaces pastes as one argument. `"`, `$`, `` ` `` and `\` are escaped.
+    /// Double quotes for a shell, so a path with spaces pastes as one argument. `"`, `$`, `` ` `` and `\` are escaped,
+    /// scalar by scalar: as whole characters, `"` followed by a combining mark wouldn't equal `"` and would slip through.
     static func shellQuoted(_ s: String) -> String {
-        var out = "\""
-        for c in s {
-            if "\"$`\\".contains(c) { out.append("\\") }
-            out.append(c)
+        var out = String.UnicodeScalarView()
+        out.append("\"")
+        for u in s.unicodeScalars {
+            if u == "\"" || u == "$" || u == "`" || u == "\\" { out.append("\\") }
+            out.append(u)
         }
-        return out + "\""
+        out.append("\"")
+        return String(out)
     }
 
     // MARK: - The Claude Desktop extension
@@ -109,7 +112,7 @@ enum Connect {
 
     /// server/run.sh: runs the helper, or explains what to do if the app moved.
     static func runScript(helperPath: String) -> String {
-        let q = "'" + helperPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let q = "'" + helperPath.replacingOccurrences(of: "'", with: "'\\''", options: .literal) + "'"
         return """
             #!/bin/sh
             # Heresay for Claude Desktop: starts the MCP helper inside the installed Heresay app.

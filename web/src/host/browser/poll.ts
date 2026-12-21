@@ -62,9 +62,13 @@ export class PollCore {
       this.#steady += 1;
     }
     if (pdf && this.#steady >= 1 && !sameStamp(pdf, this.#hashed)) {
-      this.#hashed = pdf;
+      // Marked as hashed only once the read worked: a failed read (the file busy, or changing) is tried again at the
+      // next poll rather than losing that version (BUGS-2 §10).
       const bytes = await readBytes(this.#t.pdfDir, this.#t.pdfName, MAX_PDF_BYTES).catch(() => null);
-      if (bytes) events.push({ type: 'pdf', sha: await sha256(bytes) });
+      if (bytes) {
+        this.#hashed = pdf;
+        events.push({ type: 'pdf', sha: await sha256(bytes) });
+      }
     }
     return events;
   }

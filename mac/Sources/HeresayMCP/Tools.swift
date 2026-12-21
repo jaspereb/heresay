@@ -68,7 +68,7 @@ struct Tools {
                 doc = AgentDocument(round: r.notes.round.n)
             }
             let known = doc.agent
-            doc.setAgent(AgentInfo(name: String(clean(name).prefix(100)).replacingOccurrences(of: "\n", with: " "),
+            doc.setAgent(AgentInfo(name: String(clean(name).prefix(100)).replacingOccurrences(of: "\n", with: " ", options: .literal),
                                    source: source ?? known?.source, build: build ?? known?.build))
             try r.save(doc)
             let snap = ReviewSnapshot(notes: r.notes, agent: doc)

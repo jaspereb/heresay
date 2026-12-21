@@ -77,11 +77,13 @@
   <p>Heresay works with any agent that can read and write files in your project folder. There’s nothing to install: Heresay’s agent tools are Mac-only for now, so your agent works with the notes folder’s files.</p>
   <ul>
     <li><p><b>Claude Code:</b> open a terminal in your project folder (the one that holds the PDF, or a folder above it) and run <code>claude</code>. In Heresay, press <b>Send to agent</b> and paste the message (Ctrl+V). Claude Code works in PowerShell, Git Bash or WSL. In WSL, keep the project on the Windows drive (<code>/mnt/c/…</code>), so Heresay and Claude see the same files.</p></li>
+    <li><p><b>Opening a terminal in a folder:</b> in File Explorer, right-click the folder and choose <b>Open in Terminal</b>. On Windows 10, hold Shift as you right-click and choose <b>Open PowerShell window here</b>.</p></li>
     <li><p><b>Codex:</b> the same, with <code>codex</code>. Not tested yet.</p></li>
     <li><p><b>Any agent that reads files:</b> no setup. Start it in the folder that holds the PDF, or a folder above it. <b>Send to agent</b> copies a message that points it at the instructions in the notes folder.</p></li>
   </ul>
   <!-- SCREENSHOT PLACEHOLDER: PowerShell running claude in a project folder, beside Heresay's Message copied sheet, as ../assets/windows/connect.png. -->
   <figure class="shot-small" data-screenshot="windows-connect"><img src="../assets/windows/connect.svg" width="720" height="360" alt="A drawing of a PowerShell window in the folder my-project running claude, beside Heresay’s sheet: Message copied. Paste it into your agent and press Enter."><figcaption>A drawing, not a screenshot. Your terminal’s words may differ.</figcaption></figure>
+  <p>If your agent asks where the PDF is: in File Explorer, select it and press <b>Ctrl+Shift+C</b> to copy its full path. On Windows 10, hold Shift as you right-click it and choose <b>Copy as path</b>.</p>
   <p>Keep Heresay open while your agent works: its replies appear in red ink as they arrive, and Heresay checks them for your agent as it goes. Heresay itself never uploads anything. Your agent sees what you send it. Keep your agent’s permission prompts on, especially with other people’s PDFs.</p>
 
   <h2 id="update">Updating</h2>

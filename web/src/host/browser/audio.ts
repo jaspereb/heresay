@@ -5,12 +5,14 @@
 //   browser's microphone indicator goes off.
 // - AAC by name ('audio/mp4;codecs=mp4a.40.2' → .m4a, as the Mac records), else Opus in WebM (.webm).
 // - Level 20 times a second from an AnalyserNode, with the microphone's name when the browser gives one. A take is
-//   silent when nothing in it rose above −45 dBFS, the Mac's rule (mac/Sources/Heresay/Recorder.swift).
+//   silent when nothing in it rose above −45 dBFS, the Mac's rule (mac/Sources/Heresay/Recorder.swift). The meter
+//   runs on a page timer, which the browser slows to once a second in a hidden window, so it can miss every word; a
+//   take the meter calls silent is checked again on its recorded audio before it's called silent (judgeSilence).
 // - Stops by itself at 5:00 ('cap') or when the microphone goes away ('device').
 // - Every chunk goes to IndexedDB as it comes (takes.ts), so a closed page can be recovered by leftovers().
 import type { AudioCapture, FinishedTake } from './contracts.ts';
 import { AUDIO_BITS_PER_SECOND, AUDIO_FORMATS, AUDIO_TIMESLICE_MS, TAKE_CAP_MS } from './names.ts';
-import { idbTakeStore, joinLeftovers, type Chunk, type TakeStore } from './takes.ts';
+import { idbTakeStore, joinLeftovers, type Chunk, type JudgeSilence, type TakeStore } from './takes.ts';
 
 export const SILENCE_DBFS = -45;
 export const FLOOR_DBFS = -160;
@@ -41,6 +43,51 @@ export interface MeterContext {
   createAnalyser(): { fftSize: number; getFloatTimeDomainData(a: Float32Array<ArrayBuffer>): void };
 }
 
+/** Decoded audio, as far as the silence check needs it (an AudioBuffer). */
+export interface DecodedAudio { readonly sampleRate: number; getChannelData(channel: number): Float32Array }
+/** Decodes a recording; rejects when it can't. */
+export type Decode = (bytes: Uint8Array) => Promise<DecodedAudio>;
+
+/** The browser's decoder (OfflineAudioContext), or null where there is none. */
+function browserDecode(): Decode | null {
+  const Off = (globalThis as { OfflineAudioContext?: typeof OfflineAudioContext }).OfflineAudioContext;
+  return Off ? (bytes) => new Off(1, 1, 48_000).decodeAudioData(bytes.slice().buffer) : null;
+}
+
+/** Whether any 100 ms of the audio rose above the silence line (the Mac's windows), and its loudest sample. */
+export function loudness(a: DecodedAudio): { heard: boolean; peak: number } {
+  const data = a.getChannelData(0);
+  const win = Math.max(1, Math.round(a.sampleRate / 10));
+  let heard = false;
+  let peak = 0;
+  for (let i = 0; i < data.length; i += win) {
+    const end = Math.min(data.length, i + win);
+    let sum = 0;
+    for (let j = i; j < end; j++) {
+      const v = data[j]!;
+      sum += v * v;
+      const abs = Math.abs(v);
+      if (abs > peak) peak = abs;
+    }
+    if (!heard && 10 * Math.log10(sum / (end - i) || 1e-16) > SILENCE_DBFS) heard = true;
+  }
+  return { heard, peak };
+}
+
+/** Is this take silent? Only when the level meter heard nothing AND its decoded audio has nothing above the line.
+ *  A take that can't be decoded is never silent: calling it silent would throw its words away. */
+export async function judgeSilence(bytes: Uint8Array, meter: { peakDbfs: number; heard: boolean } | null,
+  decode: Decode | null): Promise<{ silent: boolean; peakDbfs: number }> {
+  if (meter?.heard) return { silent: false, peakDbfs: meter.peakDbfs };
+  let decoded: { heard: boolean; peak: number } | null = null;
+  if (decode && bytes.length > 0) {
+    try { decoded = loudness(await decode(bytes)); } catch { decoded = null; }
+  }
+  if (!decoded) return { silent: false, peakDbfs: meter?.peakDbfs ?? 0 };
+  const peakDbfs = Math.max(meter?.peakDbfs ?? FLOOR_DBFS, peakToDbfs(decoded.peak));
+  return { silent: !decoded.heard, peakDbfs };
+}
+
 /** Everything comes from the browser unless given. Tests pass fakes; fakeAudio() passes a synthetic microphone. */
 export interface AudioDeps {
   getUserMedia?: (c: MediaStreamConstraints) => Promise<MediaStream>;
@@ -48,6 +95,8 @@ export interface AudioDeps {
   /** null: no level meter (levels aren't sent, and no take is called silent). */
   AudioContext?: (new () => MeterContext) | null;
   takes?: TakeStore;
+  /** Decodes a take for the silence check; null: none (a take the meter calls silent is then not called silent). */
+  decode?: Decode | null;
   /** A steady clock in ms, for durations. */
   now?: () => number;
   /** Wall-clock ms since 1970, to order recovered takes. */
@@ -164,6 +213,7 @@ class BrowserAudio implements AudioCapture {
   #Recorder: RecorderClass | null;
   #Ctx: (new () => MeterContext) | null;
   #takes: TakeStore;
+  #judge: JudgeSilence;
   #now: () => number;
   #wall: () => number;
   #capMs: number;
@@ -181,11 +231,15 @@ class BrowserAudio implements AudioCapture {
     this.#Recorder = d.Recorder ?? ((g.MediaRecorder as RecorderClass | undefined) ?? null);
     this.#Ctx = d.AudioContext !== undefined ? d.AudioContext : ((g.AudioContext as (new () => MeterContext) | undefined) ?? null);
     this.#takes = d.takes ?? idbTakeStore();
+    const decode = d.decode !== undefined ? d.decode : browserDecode();
+    this.#judge = (bytes, meter) => judgeSilence(bytes, meter, decode);
     this.#now = d.now ?? (() => performance.now());
     this.#wall = d.wallClock ?? (() => Date.now());
     this.#capMs = d.capMs ?? TAKE_CAP_MS;
   }
 
+  /** reviewKey: the review's id (notes.json review.id), which stays the same whatever record opened the review, so
+   *  a take cut off here is found again by leftovers() on any later open of it. */
   async start(audioId: string, reviewKey: string): Promise<MediaStreamTrack> {
     if (this.#take || this.#starting) throw new Error('E_BUSY: another note is recording');
     const p = this.#open(audioId, reviewKey);
@@ -290,15 +344,14 @@ class BrowserAudio implements AudioCapture {
     await take.writes;
     if (this.#take === take) this.#take = null;
     const m = take.meter;
-    const metered = !!m?.ran;
     const bytes = new Uint8Array(await new Blob(take.chunks, { type: take.format.contentType }).arrayBuffer());
+    const { silent, peakDbfs } = await this.#judge(bytes, m?.ran ? { peakDbfs: peakToDbfs(m.peak), heard: m.heard } : null);
     return {
       audioId: take.audioId, bytes, ext: take.format.ext,
       recording: {
         audioId: take.audioId,
         durationMs: Math.max(0, Math.round(Math.min(this.#capMs, take.endAt! - take.t0))),
-        peakDbfs: metered ? peakToDbfs(m!.peak) : 0,
-        silent: metered ? !m!.heard : false, // without a meter, never call a take silent: its words would be skipped
+        peakDbfs, silent,
       },
     };
   }
@@ -324,8 +377,9 @@ class BrowserAudio implements AudioCapture {
     return () => { this.#endedCbs.delete(cb); };
   }
 
+  /** reviewKey: the review's id (notes.json review.id), as start() was given it. */
   leftovers(reviewKey: string): Promise<FinishedTake[]> {
-    return joinLeftovers(this.#takes, reviewKey, this.#take?.audioId);
+    return joinLeftovers(this.#takes, reviewKey, this.#take?.audioId, { now: this.#wall(), judge: this.#judge });
   }
 
   async clear(audioId: string): Promise<void> {

@@ -151,6 +151,9 @@ jobs:
         run: node_modules/.bin/playwright test -c web/test/browser-audio
 
       - name: Browser files on NTFS (OPFS and the Node shim, a scripted agent, swap files, interrupted round starts)
+        env:
+          # The runner's own Chrome and Edge: this job downloads no bundled Chromium.
+          PW_CHANNELS: chrome,msedge
         run: |
           if [ -f web/test/browser/playwright.config.ts ]; then
             node_modules/.bin/playwright test -c web/test/browser

@@ -5,10 +5,11 @@ import type { ChangeView, NoteView, StoreState, ThreadItem } from '../core/store
 import type { CheckItem, Verdict } from '../protocol/types.ts';
 import { formatDuration, h, untrusted, plural } from './dom.ts';
 import { icon, pauseIcon, playIcon } from './icons.ts';
-import { checkSummary, COPY, makeVersionLabel, makeVersionSecond, pageHeader, reviewCounts, sendLabel, waitingForVersionButton } from './copy.ts';
+import { BROWSER, checkSummary, COPY, makeVersionLabel, makeVersionSecond, pageHeader, reviewCounts, sendLabel, waitingForVersionButton } from './copy.ts';
 import { changeLabel, diffPieces, hasReplies, noteLabel, pinBadge, pinLook, reviewPosition, statusWord, type ReviewItem } from './model.ts';
 import type { Active } from './recorder.ts';
 import { openMenu, type MenuItem } from './overlay.ts';
+import { keys as keyLabels } from './keys.ts';
 
 export interface SidebarCtx {
   selection: { noteId: string | null; changeId: string | null };
@@ -17,6 +18,8 @@ export interface SidebarCtx {
   playing: string | null;
   canRecord: boolean;
   demo: boolean;
+  /** The browser app: its own words for a recording that gave no text (SPEC-2 §5.9). */
+  browser: boolean;
   canPlay: (v: NoteView) => boolean;
   agentName: string | null;
   waiting: { text: string; nudge: boolean; kind: 'answer' | 'apply' } | null;
@@ -75,7 +78,7 @@ export class Sidebar {
     this.list = h('div.sb-list', { role: 'list', 'aria-label': 'Notes', 'data-testid': 'notes-list' });
     this.foot = h('div.sb-foot');
     // Outside the scrolling list, so it is always there (D17).
-    this.wholeBtn = h('button.whole-btn', { type: 'button', onclick: () => act.wholeNote(), title: '⇧⌘N' }, COPY.wholeDocNote);
+    this.wholeBtn = h('button.whole-btn', { type: 'button', onclick: () => act.wholeNote(), title: keyLabels.whole }, COPY.wholeDocNote);
     this.el = h('aside.sidebar', { 'aria-label': 'Notes' }, this.head, h('div.sb-whole', null, this.wholeBtn), this.list, this.foot);
   }
 
@@ -97,6 +100,13 @@ export class Sidebar {
 
   focusReply(noteId: string): boolean {
     return this.rows.get(noteId)?.focusReply() ?? false;
+  }
+
+  /** Words typed but not in the store yet (a note field being changed, a half-typed reply): closing would lose them. */
+  editing(): boolean {
+    if ([...this.drafts.values()].some((d) => d.trim())) return true;
+    for (const r of this.rows.values()) if (r.editing()) return true;
+    return false;
   }
 
   scrollToNote(noteId: string): void {
@@ -143,8 +153,8 @@ export class Sidebar {
     bar.append(h('span.grow'));
     if (state.undecided > 0) {
       bar.append(
-        h('button.btn.small', { type: 'button', title: '⇧A', onclick: () => this.act.decideAll('accepted') }, icon('check', 'sm'), COPY.acceptAll),
-        h('button.btn.small', { type: 'button', title: '⇧R', onclick: () => this.act.decideAll('rejected') }, icon('x', 'sm'), COPY.rejectAll));
+        h('button.btn.small', { type: 'button', title: keyLabels.mac ? '⇧A' : 'Shift+A', onclick: () => this.act.decideAll('accepted') }, icon('check', 'sm'), COPY.acceptAll),
+        h('button.btn.small', { type: 'button', title: keyLabels.mac ? '⇧R' : 'Shift+R', onclick: () => this.act.decideAll('rejected') }, icon('x', 'sm'), COPY.rejectAll));
     }
     this.head.replaceChildren(title, ...(bar.childElementCount > 1 ? [bar] : []));
   }
@@ -246,8 +256,8 @@ export class Sidebar {
     const l2 = canSend ? (ctx.demo ? 'The demo agent is a script, not AI' : COPY.sendSecondLine) : empty ? COPY.addANoteFirst : null;
     const send = h(`button.big-btn.${canSend || !showMake || makingVersion ? 'primary' : 'secondary'}`, { type: 'button', 'data-testid': 'send', disabled: !canSend, onclick: () => this.act.send() },
       h('span.l1', null, l1), l2 ? h('span.l2', null, l2) : null,
-      canSend ? h('kbd', { 'aria-hidden': 'true' }, '⌘↩') : null);
-    send.setAttribute('aria-keyshortcuts', 'Meta+Enter');
+      canSend ? h('kbd', { 'aria-hidden': 'true' }, keyLabels.send) : null);
+    send.setAttribute('aria-keyshortcuts', keyLabels.sendAria);
     const parts: HTMLElement[] = [send];
     const waitingLine = (): HTMLElement | null => {
       if (!ctx.waiting) return null;
@@ -274,8 +284,8 @@ export class Sidebar {
         const make = h(`button.big-btn.${canSend || ctx.versionReady ? 'secondary' : 'primary'}`, { type: 'button', 'data-testid': 'make-version', onclick: () => this.act.makeVersion() },
           h('span.l1', null, makeVersionLabel(ctx.nextVersion)),
           h('span.l2', null, makeVersionSecond(state.accepted, ctx.demo)),
-          h('kbd', { 'aria-hidden': 'true' }, '⇧⌘↩'));
-        make.setAttribute('aria-keyshortcuts', 'Shift+Meta+Enter');
+          h('kbd', { 'aria-hidden': 'true' }, keyLabels.make));
+        make.setAttribute('aria-keyshortcuts', keyLabels.makeAria);
         parts.push(make);
       }
     }
@@ -409,7 +419,7 @@ class Row {
         const items: MenuItem[] = [];
         if (ctx.canPlay(v)) items.push({ label: COPY.play, key: 'P', run: () => this.act.play(v.id) });
         if (ctx.canRecord) items.push({ label: COPY.reRecord, key: 'V', run: () => this.act.reRecord(v.id) });
-        items.push({ label: COPY.delete, key: '⌫', danger: true, run: () => this.act.deleteNote(v.id) });
+        items.push({ label: COPY.delete, key: keyLabels.deleteKey, danger: true, run: () => this.act.deleteNote(v.id) });
         openMenu(more, items, `Note ${v.number}`);
       });
       this.moreBtn?.remove();
@@ -420,7 +430,7 @@ class Row {
 
     const silent = !!v.note.audio?.silent && !v.note.transcript.text.trim();
     const failed = v.note.transcript.state === 'failed' && !v.note.transcript.text.trim();
-    const warnsKey = JSON.stringify([silent, failed, v.note.anchorStale, isRec, ctx.canRecord]);
+    const warnsKey = JSON.stringify([silent, failed, v.note.anchorStale, isRec, ctx.canRecord, ctx.browser]);
     if (warnsKey !== this.keys.warns) {
       this.keys.warns = warnsKey;
       const w: HTMLElement[] = [];
@@ -429,6 +439,11 @@ class Row {
           h('div.acts', null,
             ctx.canRecord ? h('button.btn.small', { type: 'button', onclick: () => this.act.reRecord(v.id) }, COPY.recordAgain) : null,
             h('button.btn.small', { type: 'button', onclick: () => this.act.typeInstead(v.id) }, COPY.typeInstead)))));
+      } else if (failed && !isRec && ctx.browser) {
+        w.push(h('div.warn-line', { role: 'status', 'data-testid': 'speech-failed' }, icon('type'), h('div', null, h('div', null, BROWSER.speechFailedNote),
+          h('div.acts', null,
+            v.note.audio ? h('button.btn.small', { type: 'button', onclick: () => this.act.play(v.id) }, COPY.play) : null,
+            h('button.btn.small', { type: 'button', onclick: () => this.act.typeInstead(v.id) }, BROWSER.type)))));
       } else if (failed && !isRec) {
         w.push(h('div.info-line', null, icon('type'), h('span', null, 'Words didn’t come through. Type what you said.')));
       }
@@ -471,6 +486,12 @@ class Row {
     // The mic comes and goes with the microphone (D12).
     const mic = this.composer?.querySelector<HTMLElement>('.reply-mic');
     if (mic) mic.hidden = !ctx.canRecord;
+  }
+
+  /** The field holds words not in the store yet, or a reply is half typed. */
+  editing(): boolean {
+    const typing = !!this.textarea && document.activeElement === this.textarea && this.textarea.value !== this.committedText;
+    return typing || !!this.replyBox?.value.trim();
   }
 
   private keepDraft(): void {

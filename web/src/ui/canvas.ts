@@ -525,6 +525,9 @@ export class Canvas {
     const words = labelText(inserted);
     const label = h(`div.red-label${accepted ? '.accepted' : ''}`, { role: 'group', 'aria-label': changeLabel(c), 'data-testid': 'red-label' });
     if (accepted) label.append(h('span.ck', null, icon('check')));
+    // Shown only in Windows high contrast, where the red can't carry the meaning (SPEC-2 §10). Screen readers get
+    // the group's label instead.
+    label.append(h('span.kind-label', { 'aria-hidden': 'true' }, kindName(c.hunks)));
     label.append(h(`span.ins${words ? '' : '.empty'}`, null, words || 'Delete'));
     if (c.verdict === null) {
       label.append(h('span.acts', null,
@@ -620,4 +623,11 @@ function resize(s: Box, corner: string, dx: number, dy: number): Box {
   if (corner.includes('n')) y1 = clamp(y1 + dy, 0, y2 - 0.01);
   if (corner.includes('s')) y2 = clamp(y2 + dy, y1 + 0.01, 1);
   return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+
+/** "Replace", "Delete" or "Insert", from what the change takes out and puts in. */
+function kindName(hunks: readonly { start: number; end: number; insert: string }[]): string {
+  const removes = hunks.some((hk) => hk.end > hk.start);
+  const adds = hunks.some((hk) => hk.insert.trim() !== '');
+  return removes && adds ? 'Replace' : removes ? 'Delete' : 'Insert';
 }

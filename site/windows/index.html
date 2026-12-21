@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Heresay on Windows and Linux: Edge or Chrome</title>
+<meta name="description" content="How to use Heresay in Edge or Chrome on Windows and Linux: open it, install it, allow a folder, record notes and connect your AI agent.">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="in">
+    <a class="brand" href="../" aria-label="Heresay home"><img src="../assets/icon.svg" alt="" width="30" height="30"><span class="wordmark">heresay</span></a>
+    <nav aria-label="Site">
+      <a href="../demo/">Demo</a>
+      <a href="../install/">Mac</a>
+      <a href="./" aria-current="page">Windows</a>
+      <a class="hide-narrow" href="https://github.com/jaspereb/heresay">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="page">
+  <h1>Heresay on Windows and Linux</h1>
+  <p class="lede">On Windows and Linux, Heresay runs in Microsoft Edge or Google Chrome. There’s nothing to download: it’s a web page that works on your computer, offline once it has loaded.</p>
+  <p><a class="btn btn-primary" href="{{appUrl}}">Open Heresay</a></p>
+  <p class="fine">Free and open source · Edge or Chrome on Windows or Linux · Firefox and Safari can’t save notes next to your PDF, so they aren’t supported</p>
+  <nav class="toc" aria-label="On this page">
+    <a href="#open">Open it</a><a href="#install">Install it</a><a href="#folder">Allow a folder</a><a href="#speech">Microphone and speech</a><a href="#connect">Connect your agent</a><a href="#update">Updating</a><a href="#uninstall">Uninstalling</a><a href="#linux">Linux</a>
+  </nav>
+  <p class="note">The pictures on this page are drawings, not screenshots. Your browser’s words may differ a little from them and from the words below.</p>
+
+  <h2 id="open">Open Heresay</h2>
+  <p>Open Edge or Chrome and click <b>Open Heresay</b> above. Heresay’s start screen offers <b>Open a PDF…</b> and <b>Open the sample</b>. Nothing is asked yet: no microphone, no folder. Each is asked the first time it’s needed.</p>
+  <!-- SCREENSHOT PLACEHOLDER: replace with a Windows screenshot of Heresay's start screen in Edge, saved as
+       ../assets/windows/open.png (about 1440 × 720), when a Windows PC is available. Keep the alt text accurate. -->
+  <figure class="shot-small" data-screenshot="windows-open"><img src="../assets/windows/open.svg" width="720" height="360" alt="A drawing of Edge showing Heresay’s start screen, with the buttons Open a PDF… and Open the sample, and a place to drop a PDF."><figcaption>A drawing, not a screenshot. Your browser’s words may differ.</figcaption></figure>
+
+  <h2 id="install">Install it (optional)</h2>
+  <p>Heresay works in a normal tab. Installing gives it a Start menu entry and its own window, lets you open PDFs from File Explorer, and lets the browser remember the folders you allow.</p>
+  <ol class="steps-list">
+    <li>Click the install icon at the right of the address bar, then <b>Install</b>.</li>
+    <li>Or use the browser’s menu. In Edge: <b>⋯ › Apps › Install Heresay</b>. In Chrome: <b>⋮ › Cast, save, and share › Install Heresay…</b></li>
+    <li>To open a PDF from File Explorer: right-click it › <b>Open with</b> › <b>Heresay</b>. The first time, the browser asks whether Heresay may open this kind of file. If Heresay isn’t in the list, open PDFs from Heresay instead.</li>
+  </ol>
+  <!-- SCREENSHOT PLACEHOLDER: the install icon in Edge's address bar and its Install dialog, as ../assets/windows/install.png. -->
+  <figure class="shot-small" data-screenshot="windows-install"><img src="../assets/windows/install.svg" width="720" height="360" alt="A drawing of the address bar with the install icon at its right end highlighted, and the browser’s dialog asking to install the Heresay app, with Install and Cancel buttons."><figcaption>A drawing, not a screenshot. Your browser’s words may differ.</figcaption></figure>
+
+  <h2 id="folder">Open a PDF and allow its folder</h2>
+  <p>Heresay keeps your notes in a folder next to the PDF, so your agent can read them. A web page may read a file you pick, but not write next to it, so the first time Heresay asks for the folder:</p>
+  <ol class="steps-list">
+    <li>Click <b>Open a PDF…</b> and pick the PDF.</li>
+    <li>Heresay shows <b>Let Heresay use this PDF’s folder</b>. Click <b>Choose folder…</b>. The picker opens in the PDF’s folder.</li>
+    <li>Pick that folder, or your project folder above it. Then other PDFs in it open without asking.</li>
+    <li>The browser asks to let Heresay view the files in that folder, then to edit them. Say yes both times, for example <b>View files</b> and then <b>Edit files</b>.</li>
+  </ol>
+  <!-- SCREENSHOT PLACEHOLDER: Heresay's folder sheet and the browser's "edit files" prompt in Edge, as ../assets/windows/folder.png. -->
+  <figure class="shot-small" data-screenshot="windows-folder"><img src="../assets/windows/folder.svg" width="720" height="360" alt="A drawing of Heresay’s sheet, Let Heresay use this PDF’s folder, with a Choose folder button, and the browser’s prompt asking whether the site may edit files in the folder my-project."><figcaption>A drawing, not a screenshot. Your browser’s words may differ.</figcaption></figure>
+  <p><b>If the browser says it can’t use a folder:</b> Edge and Chrome don’t let websites use some folders, such as the top of Documents, Desktop and Downloads, your own user folder, and system folders like Windows and Program Files. Move the PDF into a folder of its own, for example <code>Documents\Reviews</code>, and open it again.</p>
+  <p><b>After a restart</b> the browser may ask again. Heresay shows a card naming the folder; click <b>Allow</b>, then choose <b>Allow on every visit</b> in the browser’s prompt (or install Heresay) and it stops asking. Heresay never asks without a click, and never for more than the folder you chose.</p>
+
+  <h2 id="speech">Microphone and speech</h2>
+  <ol class="steps-list">
+    <li>The first time you click the page, Heresay says it records your notes with the microphone. Click <b>Continue</b>.</li>
+    <li>The browser asks to use your microphone. Allow it (in Chrome, <b>Allow while visiting the site</b>).</li>
+    <li>Click a spot and talk. Your words appear beside the pin a moment after you stop.</li>
+  </ol>
+  <p>Speech becomes text on this computer, with the browser’s own on-device speech. Chrome may need a one-time download for your language: Heresay asks first, and the download starts only when you click <b>Download</b>. Edge may not offer on-device speech; then Heresay keeps your recording and you type what you said. Heresay never sends your voice to a speech service.</p>
+  <p>If you blocked the microphone: click the icon at the left of the address bar (or open the site settings from the menu in the Heresay window) and allow the microphone. You can always type notes instead.</p>
+
+  <h2 id="connect">Connect your agent</h2>
+  <p>Heresay works with any agent that can read and write files in your project folder. There’s nothing to install: Heresay’s agent tools are Mac-only for now, so your agent works with the notes folder’s files.</p>
+  <ul>
+    <li><p><b>Claude Code:</b> open a terminal in your project folder (the one that holds the PDF, or a folder above it) and run <code>claude</code>. In Heresay, press <b>Send to agent</b> and paste the message (Ctrl+V). Claude Code works in PowerShell, Git Bash or WSL. In WSL, keep the project on the Windows drive (<code>/mnt/c/…</code>), so Heresay and Claude see the same files.</p></li>
+    <li><p><b>Codex:</b> the same, with <code>codex</code>. Not tested yet.</p></li>
+    <li><p><b>Any agent that reads files:</b> no setup. Start it in the folder that holds the PDF, or a folder above it. <b>Send to agent</b> copies a message that points it at the instructions in the notes folder.</p></li>
+  </ul>
+  <!-- SCREENSHOT PLACEHOLDER: PowerShell running claude in a project folder, beside Heresay's Message copied sheet, as ../assets/windows/connect.png. -->
+  <figure class="shot-small" data-screenshot="windows-connect"><img src="../assets/windows/connect.svg" width="720" height="360" alt="A drawing of a PowerShell window in the folder my-project running claude, beside Heresay’s sheet: Message copied. Paste it into your agent and press Enter."><figcaption>A drawing, not a screenshot. Your terminal’s words may differ.</figcaption></figure>
+  <p>Keep Heresay open while your agent works: its replies appear in red ink as they arrive, and Heresay checks them for your agent as it goes. Heresay itself never uploads anything. Your agent sees what you send it. Keep your agent’s permission prompts on, especially with other people’s PDFs.</p>
+
+  <h2 id="update">Updating</h2>
+  <p>Automatic. When a new version has downloaded, Heresay says “A new version of Heresay is ready.” Click <b>Reload</b>; your notes are saved first. If you don’t, the new version starts the next time all Heresay windows are closed.</p>
+
+  <h2 id="uninstall">Uninstalling</h2>
+  <p>In the Heresay window, open the browser’s menu (⋯ or ⋮) and choose <b>Uninstall Heresay</b>, or use Windows <b>Settings › Apps</b>. Your notes folders stay next to your PDFs, so delete any you no longer need.</p>
+  <p>The browser also keeps the recent list, which folders you allowed, and a backup of each notes folder in its private storage for the site. To remove them, clear the site data for jaspereb.github.io in the browser’s settings. That address is shared with the author’s other GitHub Pages sites, so this clears their data too.</p>
+
+  <h2 id="linux">Linux</h2>
+  <p>Heresay works the same way in Chrome and Edge on Linux. It’s tested automatically, not by hand.</p>
+
+  <h2 id="tell-us">Tell us what you see</h2>
+  <p>Heresay is built on a Mac, and these steps haven’t all been tried on a real Windows PC yet. If your browser says something different, or Narrator or NVDA trips over anything, please <a href="https://github.com/jaspereb/heresay/issues">open an issue on GitHub</a>.</p>
+</main>
+
+<footer class="foot">
+  <div class="in">
+    <nav aria-label="Footer">
+      <a href="https://github.com/jaspereb/heresay">GitHub</a>
+      <a href="../licenses/#heresay">Licence (Apache-2.0)</a>
+      <a href="../licenses/">Acknowledgements</a>
+      <a href="../">Home</a>
+    </nav>
+    <p>Not affiliated with Anthropic, OpenAI, Apple, Microsoft or Google. Claude is a trademark of Anthropic, PBC. Mac and macOS are trademarks of Apple Inc. Windows and Edge are trademarks of Microsoft Corporation. Chrome is a trademark of Google LLC.</p>
+  </div>
+</footer>
+</body>
+</html>

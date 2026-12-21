@@ -108,6 +108,12 @@ main { display: block; }
 .btn-secondary:hover { background: var(--surface); }
 .btn svg { width: 18px; height: 18px; flex: none; }
 .fine { color: var(--text-2); font-size: 14px; margin: 16px 0 0; }
+/* The two ways to get Heresay, side by side, each with its line underneath (SPEC-2 §9.1). Mac first. */
+.get { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 28px; }
+.get > div { display: flex; flex-direction: column; align-items: center; max-width: 340px; }
+.get .fine { margin-top: 10px; }
+.get .btn { min-width: 260px; }
+.actions.try { margin-top: 22px; }
 .shot { margin: 56px auto 0; max-width: var(--wide); }
 .shot img { width: 100%; border-radius: 14px; box-shadow: var(--shadow); background: var(--surface); }
 
@@ -135,6 +141,8 @@ main { display: block; }
 .download img.app { width: 112px; height: 112px; margin: 0 auto 18px; }
 .download .meta { color: var(--text-2); font-size: 15px; margin: 14px 0 6px; }
 .download .links { font-size: 15px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 22px; }
+.download .get { gap: 32px 48px; }
+.download .get .links { flex-direction: column; margin: 0; }
 
 /* FAQ */
 .faq details { border-bottom: 1px solid var(--line); }
@@ -159,13 +167,19 @@ main { display: block; }
 .how p { margin-bottom: 14px; }
 .how figure { margin: 0; }
 .how figure img { border-radius: 12px; border: 1px solid var(--line); width: 100%; background: var(--surface); }
+.how figcaption, .shot-small figcaption { color: var(--text-2); font-size: 14px; margin-top: 8px; }
+.shot-small { margin: 20px 0 8px; }
+.shot-small img { display: block; border-radius: 12px; border: 1px solid var(--line); width: 100%; height: auto; background: var(--surface); }
+.steps-list { padding-left: 20px; }
+.steps-list li { margin-bottom: 8px; }
 /* the install pictures are light; dim them so they don't glare on a dark page */
 @media (prefers-color-scheme: dark) {
-  .how figure img { filter: brightness(.8) contrast(1.06); }
+  .how figure img, .shot-small img { filter: brightness(.8) contrast(1.06); }
 }
 .note { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 16px; color: var(--text-2); }
 .cmd { display: block; }
 .toc { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 15px; margin-top: 18px; }
+.toc + .note { margin-top: 24px; }
 
 /* Licences */
 .legal h2 { font-size: 24px; margin-top: 48px; }
@@ -187,6 +201,8 @@ main { display: block; }
   .top nav a.hide-narrow { display: none; }
   .hero { padding-top: 48px; }
   .btn { width: 100%; }
+  .get, .get > div { width: 100%; max-width: none; }
+  .get .btn { min-width: 0; }
   .how > li { padding-left: 0; padding-top: 46px; }
 }
 @media (prefers-reduced-motion: reduce) {

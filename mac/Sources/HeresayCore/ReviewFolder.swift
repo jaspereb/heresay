@@ -280,10 +280,16 @@ public final class ReviewFolder: @unchecked Sendable {
 
     // MARK: Reading and writing (the bridge's file.* commands)
 
-    /// `file.read`: the file's text, or nil when it doesn't exist. Throws `E_TOO_LARGE` or `E_IO`.
+    /// `file.read`: the file's text, or nil when it doesn't exist. Throws `E_TOO_LARGE` or `E_IO`. agent.json follows
+    /// PROTOCOL.md §13.4: a UTF-8 byte order mark is dropped, and a file that isn't UTF-8 is `E_INVALID` with the
+    /// sentence `heresay-mcp check` prints, so the UI's error says how to fix it.
     public func read(_ file: ReviewFile) throws -> String? {
         do {
             guard let data = try SafeFile.read(url(file), maxBytes: file.maxBytes) else { return nil }
+            if file == .agent {
+                guard let body = AgentDocument.utf8Body(data) else { throw ReviewError(.invalid, AgentDocument.NotUTF8.message) }
+                return String(decoding: body, as: UTF8.self)
+            }
             return String(decoding: data, as: UTF8.self)
         } catch {
             throw ReviewError.from(error)
@@ -302,19 +308,7 @@ public final class ReviewFolder: @unchecked Sendable {
         do {
             try checkWritable()
             let data = Data(json.utf8)
-            guard data.count <= file.maxBytes else { throw ReviewError(.tooLarge, "\(file.fileName) is over the size limit") }
-            switch file {
-            case .agent:
-                throw ReviewError(.invalid, "agent.json belongs to the agent")
-            case .notes:
-                let notes = try ProtocolValidation.notes(data)
-                try checkNotes(notes, round: round, sha: roundPDFSha256)
-            case .text:
-                let text = try ProtocolValidation.text(data)
-                guard text.pdfSha256 == roundPDFSha256 else {
-                    throw ReviewError(.hash, "text.json is for another version of the PDF")
-                }
-            }
+            try Self.validate(file, data, round: round, reviewID: reviewID, sha: roundPDFSha256)
             try SafeFile.write(data, to: url(file))
         } catch {
             throw ReviewError.from(error)
@@ -360,16 +354,7 @@ public final class ReviewFolder: @unchecked Sendable {
             try checkWritable()
             let from = round
             let notesData = Data(notesJSON.utf8), textData = Data(textJSON.utf8)
-            guard notesData.count <= ProtocolLimits.jsonBytes, textData.count <= ProtocolLimits.textJsonBytes else {
-                throw ReviewError(.tooLarge, "the new round's files are over the size limit")
-            }
-            let notes = try ProtocolValidation.notes(notesData)
-            let text = try ProtocolValidation.text(textData)
-            guard notes.round.n == from + 1 else { throw ReviewError(.round, "the new notes.json must be round \(from + 1)") }
-            guard notes.round.pdfSha256 == text.pdfSha256 else {
-                throw ReviewError(.hash, "notes.json and text.json name different PDFs")
-            }
-            try checkNotes(notes, round: from + 1, sha: text.pdfSha256)
+            let (notes, text) = try Self.validateRoundStart(notes: notesData, text: textData, from: from, reviewID: reviewID)
 
             let held = try FileLock(folderURL.appendingPathComponent(".agent.lock"))
             defer { withExtendedLifetime(held) {} }
@@ -441,22 +426,39 @@ public final class ReviewFolder: @unchecked Sendable {
     }
 
     /// `audio/<id>.<ext>` for a note take (`n-xxxxxxxx-<take>`) or a spoken reply (`u-xxxxxxxx`).
-    /// `ext` is "m4a" or "caf" (the recorder's working file). Makes `audio/` if needed. Throws `E_INVALID`.
+    /// `ext` is "m4a", "webm" (a browser's recording, PROTOCOL.md §1) or "caf" (the recorder's working file). Makes
+    /// `audio/` if needed. Throws `E_INVALID`.
     public func audioURL(id: String, ext: String = "m4a") throws -> URL {
-        guard Self.isAudioID(id), ext == "m4a" || ext == "caf" else { throw ReviewError(.invalid, "bad audio id") }
+        guard Self.isAudioID(id), ["m4a", "webm", "caf"].contains(ext) else { throw ReviewError(.invalid, "bad audio id") }
         let audio = folderURL.appendingPathComponent("audio", isDirectory: true)
         do { try SafeFile.makeFolder(audio) } catch { throw ReviewError.from(error) }
         return audio.appendingPathComponent("\(id).\(ext)")
     }
 
-    /// `/audio/<id>.m4a`: the recording's bytes, or nil if there is none. Throws `E_INVALID`, `E_TOO_LARGE`, `E_IO`.
-    public func audioData(id: String) throws -> Data? {
+    /// The kinds of recording a review can hold, in the order readers look for them (PROTOCOL.md §1): AAC in MP4 (the
+    /// Mac, and browsers that can), else Opus in WebM (browsers that can't record AAC).
+    public static let audioKinds: [(ext: String, contentType: String)] = [("m4a", "audio/mp4"), ("webm", "audio/webm")]
+
+    /// `/audio/<id>`: the recording's bytes and content type, `.m4a` first, else `.webm`; nil if there is neither.
+    /// Throws `E_INVALID`, `E_TOO_LARGE`, `E_IO`.
+    public func audioData(id: String) throws -> (data: Data, contentType: String)? {
         guard Self.isAudioID(id) else { throw ReviewError(.invalid, "bad audio id") }
         do {
-            return try SafeFile.read(folderURL.appendingPathComponent("audio/\(id).m4a"), maxBytes: Self.maxAudioBytes)
+            for kind in Self.audioKinds {
+                if let data = try SafeFile.read(folderURL.appendingPathComponent("audio/\(id).\(kind.ext)"), maxBytes: Self.maxAudioBytes) {
+                    return (data, kind.contentType)
+                }
+            }
+            return nil
         } catch {
             throw ReviewError.from(error)
         }
+    }
+
+    /// The extension of the recording saved for `id` ("m4a" or "webm"), or nil when there is none yet.
+    public func savedAudioExtension(id: String) -> String? {
+        guard Self.isAudioID(id) else { return nil }
+        return Self.audioKinds.map(\.ext).first { SafeFile.kind(folderURL.appendingPathComponent("audio/\(id).\($0)")) == .file }
     }
 
     /// Leftover recorder files (`audio/*.caf`) to convert at open (crash recovery). Returns their audio ids.
@@ -506,7 +508,51 @@ public final class ReviewFolder: @unchecked Sendable {
         if isReadOnly { throw ReviewError(.readOnly, "these notes are from a newer Heresay; update Heresay to change them") }
     }
 
-    private func checkNotes(_ notes: NotesFile, round: Int, sha: String) throws {
+    /// `file.write`'s checks, before anything is written (protocol/vectors/validate.json; the browser app's twin is
+    /// web/src/core/validate.ts). `round`, `reviewID` and `sha` are the folder's current round, review id and the
+    /// round's PDF hash. Throws `E_TOO_LARGE`, `E_INVALID`, `E_ROUND` or `E_HASH`.
+    public static func validate(_ file: ReviewFile, _ data: Data, round: Int, reviewID: String, sha: String) throws {
+        do {
+            guard data.count <= file.maxBytes else { throw ReviewError(.tooLarge, "\(file.fileName) is over the size limit") }
+            switch file {
+            case .agent:
+                throw ReviewError(.invalid, "agent.json belongs to the agent")
+            case .notes:
+                let notes = try ProtocolValidation.notes(data)
+                try checkNotes(notes, round: round, reviewID: reviewID, sha: sha)
+            case .text:
+                let text = try ProtocolValidation.text(data)
+                guard text.pdfSha256 == sha else {
+                    throw ReviewError(.hash, "text.json is for another version of the PDF")
+                }
+            }
+        } catch {
+            throw ReviewError.from(error)
+        }
+    }
+
+    /// `round.start`'s checks of the new round's files, before anything is staged (protocol/vectors/validate.json).
+    /// `from` is the current round. Throws `E_TOO_LARGE`, `E_INVALID`, `E_ROUND` or `E_HASH`.
+    public static func validateRoundStart(notes notesData: Data, text textData: Data, from: Int,
+                                          reviewID: String) throws -> (NotesFile, TextFile) {
+        do {
+            guard notesData.count <= ProtocolLimits.jsonBytes, textData.count <= ProtocolLimits.textJsonBytes else {
+                throw ReviewError(.tooLarge, "the new round's files are over the size limit")
+            }
+            let notes = try ProtocolValidation.notes(notesData)
+            let text = try ProtocolValidation.text(textData)
+            guard notes.round.n == from + 1 else { throw ReviewError(.round, "the new notes.json must be round \(from + 1)") }
+            guard notes.round.pdfSha256 == text.pdfSha256 else {
+                throw ReviewError(.hash, "notes.json and text.json name different PDFs")
+            }
+            try checkNotes(notes, round: from + 1, reviewID: reviewID, sha: text.pdfSha256)
+            return (notes, text)
+        } catch {
+            throw ReviewError.from(error)
+        }
+    }
+
+    private static func checkNotes(_ notes: NotesFile, round: Int, reviewID: String, sha: String) throws {
         guard notes.round.n == round else { throw ReviewError(.round, "notes.json is for round \(notes.round.n), not \(round)") }
         guard notes.review.id == reviewID else { throw ReviewError(.invalid, "notes.json has another review id") }
         guard notes.round.pdfSha256 == sha else { throw ReviewError(.hash, "notes.json names another version of the PDF") }
@@ -575,7 +621,13 @@ public final class ReviewFolder: @unchecked Sendable {
         }
         let rf = ReviewFolder(pdf: pdf, folder: folder, fallback: fallback, options: options, notes: notes, readOnly: readOnly)
         rf.restoredBrokenNotes = brokenNotes
-        if !readOnly { try rf.writeFolderFiles() }
+        if !readOnly {
+            // AGENT-INSTRUCTIONS.md gets the Mac's fill again (the browser app writes its own), and a check.json the
+            // browser app left behind goes: nothing here keeps it up to date (PROTOCOL.md §11, §13.2).
+            try rf.writeFolderFiles()
+            let check = folder.appendingPathComponent(Self.checkFile)
+            if SafeFile.kind(check) == .file { SafeFile.remove(check) }
+        }
         return rf
     }
 
@@ -734,6 +786,9 @@ public final class ReviewFolder: @unchecked Sendable {
         if notesStaged { try SafeFile.move(stagedNotes, to: folder.appendingPathComponent("notes.json")) }
         SafeFile.remove(next)
     }
+
+    /// The browser app's report on agent.json (PROTOCOL.md §13.2). The Mac app never writes it.
+    public static let checkFile = "check.json"
 
     static func newReviewID() -> String { "h-" + randomBase36(8) }
 

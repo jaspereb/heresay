@@ -1,8 +1,9 @@
 name: release
 
-# Push a tag such as v0.1.0 (it must match package.json) to build, test and publish Heresay.dmg, Heresay-mac.zip and
-# SHA256SUMS.txt, with build provenance. Developer ID signing and notarization run only when the secrets exist in the
-# `release` environment; without them the app is signed ad hoc.
+# Push a tag such as v0.1.0 (it must match package.json) to build, test and publish Heresay.dmg, Heresay-mac.zip,
+# Heresay-web-<version>.zip (the browser app's exact files, as GitHub Pages serves them at /app/ once pages.yml has
+# run for this release) and SHA256SUMS.txt, with build provenance. Developer ID signing and notarization run only when
+# the secrets exist in the `release` environment; without them the app is signed ad hoc.
 
 on:
   push:
@@ -24,6 +25,8 @@ jobs:
       contents: read
     env:
       TAG: ${{ github.ref_name }}
+    outputs:
+      app_url: ${{ steps.web.outputs.app_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,10 +91,32 @@ jobs:
       - name: Pack the app (ditto keeps the signature, links and permissions)
         run: ditto -c -k --keepParent dist/Heresay.app "$RUNNER_TEMP/Heresay-app.zip"
 
+      # The same build pages.yml makes from this tag (esbuild's output is the same for the same lockfile), so anyone can
+      # compare the zip with what the site serves: app-files.json lists every file's SHA-256.
+      - name: Build the browser app and pack Heresay-web-<version>.zip
+        id: web
+        run: |
+          node scripts/build-web.mjs --app
+          cd dist/site/app
+          [ "$(node -p 'require("./app-files.json").version')" = "$VERSION" ] || { echo "::error::app-files.json has another version"; exit 1; }
+          find . -type f -exec touch -t 202001010000 {} +
+          find . -type f | sed 's|^\./||' | LC_ALL=C sort | zip -X -q "$RUNNER_TEMP/Heresay-web-$VERSION.zip" -@
+          unzip -l "$RUNNER_TEMP/Heresay-web-$VERSION.zip" | tail -1
+          cd "$GITHUB_WORKSPACE"
+          URL=$(node --input-type=module -e 'const m = await import("./web/src/host/browser/names.ts"); console.log(process.env.HERESAY_APP_URL || m.APP_URL_DEFAULT)')
+          echo "app_url=$URL" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: heresay-app
           path: ${{ runner.temp }}/Heresay-app.zip
+          if-no-files-found: error
+          retention-days: 3
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heresay-web
+          path: ${{ runner.temp }}/Heresay-web-*.zip
           if-no-files-found: error
           retention-days: 3
 
@@ -109,6 +134,7 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
       SIGNED: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.NOTARY_KEY_P8_BASE64 != '' }}
+      APP_URL: ${{ needs.build.outputs.app_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -142,6 +168,14 @@ jobs:
           mkdir -p dist
           ditto -x -k "$RUNNER_TEMP/app/Heresay-app.zip" dist
           codesign --verify --deep --strict dist/Heresay.app
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: heresay-web
+          path: dist
+
+      - name: The browser app's zip
+        run: test -s "dist/Heresay-web-$VERSION.zip"
 
       - name: Signing keychain
         if: env.SIGNED == 'true'
@@ -223,6 +257,14 @@ jobs:
           scripts/make-dmg.sh --sums
           spctl --assess --type open --context context:primary-signature --verbose dist/Heresay.dmg
 
+      # make-dmg.sh writes the sums of the disk image and the Mac zip; the browser app's zip joins them last.
+      - name: Add the browser app to the sums
+        run: |
+          cd dist
+          shasum -a 256 "Heresay-web-$VERSION.zip" >> SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Remove signing material
         if: always() && env.SIGNED == 'true'
         run: |
@@ -234,6 +276,7 @@ jobs:
           subject-path: |
             dist/Heresay.dmg
             dist/Heresay-mac.zip
+            dist/Heresay-web-*.zip
 
       - name: Publish the release
         env:
@@ -249,9 +292,11 @@ jobs:
 
           Download **Heresay.dmg**, open it and drag Heresay to Applications. $OPENING
 
-          Check a download: \`shasum -a 256 -c SHA256SUMS.txt\`, or \`gh attestation verify Heresay.dmg --repo $GITHUB_REPOSITORY\`.
+          On Windows and Linux, Heresay runs in Chrome or Edge: open $APP_URL and install it from the browser. It updates itself. **Heresay-web-$VERSION.zip** holds this version's exact files, to compare with what the site serves.
+
+          Check a download: \`shasum -a 256 -c --ignore-missing SHA256SUMS.txt\`, or \`gh attestation verify Heresay.dmg --repo $GITHUB_REPOSITORY\`.
           EOF
           # Draft first, so the assets are in place before the release is published (and becomes immutable).
           gh release create "$TAG" --verify-tag --draft --title "Heresay $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
-          gh release upload "$TAG" dist/Heresay.dmg dist/Heresay-mac.zip dist/SHA256SUMS.txt
+          gh release upload "$TAG" dist/Heresay.dmg dist/Heresay-mac.zip "dist/Heresay-web-$VERSION.zip" dist/SHA256SUMS.txt
           gh release edit "$TAG" --draft=false --latest

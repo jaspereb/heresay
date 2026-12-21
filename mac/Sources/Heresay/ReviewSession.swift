@@ -125,7 +125,7 @@ final class ReviewSession: SchemeDocument {
         return try await Task.detached { try folder.incomingPDFData() }.value
     }
 
-    func audio(_ id: String) async throws -> Data? {
+    func audio(_ id: String) async throws -> (data: Data, contentType: String)? {
         _ = await audioJobs.wait(id)
         let folder = self.folder
         return try await Task.detached { try folder.audioData(id: id) }.value
@@ -136,8 +136,7 @@ final class ReviewSession: SchemeDocument {
     /// Where a new take's CAF goes. Refuses an id whose recording already exists: every take keeps its own file.
     func newTakeURL(_ id: String) throws -> URL {
         let caf = try folder.audioURL(id: id, ext: "caf")
-        let m4a = try folder.audioURL(id: id)
-        if FileManager.default.fileExists(atPath: m4a.path) || FileManager.default.fileExists(atPath: caf.path) {
+        if folder.savedAudioExtension(id: id) != nil || FileManager.default.fileExists(atPath: caf.path) {
             throw BridgeError(.invalid, "audio id \(id) is already used")
         }
         return caf
@@ -158,6 +157,13 @@ final class ReviewSession: SchemeDocument {
         guard let m4a = try? folder.audioURL(id: id), let caf = try? folder.audioURL(id: id, ext: "caf") else { return false }
         let fm = FileManager.default
         if !audioJobs.has(id), !fm.fileExists(atPath: m4a.path) {
+            if folder.savedAudioExtension(id: id) == "webm" {
+                // A browser's Opus recording: Apple's speech can't read WebM, so the user types instead (ARCH-2 §10.7).
+                // Browser takes usually come with their words already.
+                let failed = Transcript(text: nil, engine: "none", locale: Locale.current.identifier(.bcp47), error: .failed)
+                Task { self.emit?("transcript", failed.event(audioId: id)) }
+                return true
+            }
             // A CAF with no job: a take from before a crash, not yet converted.
             guard fm.fileExists(atPath: caf.path), !isRecordingInto(id) else { return false }
             _ = audioJobs.convert(caf: caf, id: id)

@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,17 +46,35 @@ jobs:
       - name: Type-check
         run: node_modules/.bin/tsc --noEmit -p .
 
-      - name: Unit tests
+      - name: Unit tests (ports, vectors, browser host on an in-memory fake, audio and speech fakes)
         run: node --test "web/test/**/*.test.ts"
 
-      - name: Build the site and demo
-        run: node scripts/build-web.mjs --site
+      # The browser app goes to dist/site/app; its test build (OPFS or Node-shim pickers) only to dist/test-app.
+      # The build fails if anything test-only reaches dist/site.
+      - name: Build the site, demo, browser app and the app's test build
+        run: node scripts/build-web.mjs --site --test-app
 
       - name: Install Playwright browsers
         run: node_modules/.bin/playwright install --with-deps chromium webkit
 
-      - name: End-to-end tests
+      - name: Browsers on this runner
+        run: |
+          google-chrome --version || true
+          microsoft-edge --version || true
+
+      - name: End-to-end tests (the interface, the Mac host, the browser app)
         run: node_modules/.bin/playwright test
+
+      - name: Recording and speech with a fake microphone (never a real one)
+        run: node_modules/.bin/playwright test -c web/test/browser-audio
+
+      - name: Browser files on the test app (OPFS and the Node shim)
+        run: |
+          if [ -f web/test/browser/playwright.config.ts ]; then
+            node_modules/.bin/playwright test -c web/test/browser
+          else
+            echo "::warning::web/test/browser/playwright.config.ts is missing, so the browser-files suite didn't run"
+          fi
 
       - name: Sample, demo and site tests
         run: |
@@ -69,6 +87,82 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+  # The browser app on Windows (ARCH-2 §16.2): the unit tests catch path and line-ending bugs, and the test app runs
+  # in the runner's own Google Chrome and Microsoft Edge. Real file pickers and a real install are checked by hand.
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The browsers every browser-app Playwright suite runs in here (each config reads PW_CHANNELS).
+      PW_CHANNELS: chrome,msedge
+    steps:
+      # The site is built on Linux from LF files, so check out the same bytes here; the code's own handling of CRLF
+      # (agent files written on Windows) is what the tests check.
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Lockfile resolves only from registry.npmjs.org
+        run: node scripts/check-lockfile.mjs
+
+      - name: Install (no install scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Type-check
+        run: node_modules/.bin/tsc --noEmit -p .
+
+      - name: Unit tests
+        run: node --test "web/test/**/*.test.ts"
+
+      - name: Build the site, demo, browser app and the app's test build
+        run: node scripts/build-web.mjs --site --test-app
+
+      - name: Chrome and Edge versions
+        shell: pwsh
+        run: |
+          $chrome = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          foreach ($b in @($chrome, $edge)) {
+            if (-not (Test-Path $b)) { Write-Output "::error::$b is not on this runner"; exit 1 }
+            Write-Output "$b $((Get-Item $b).VersionInfo.ProductVersion)"
+          }
+
+      - name: The browser app's interface in Chrome and Edge
+        run: node_modules/.bin/playwright test --project=app-chrome --project=app-msedge
+
+      - name: Recording and speech in Chrome and Edge, with a fake microphone
+        run: node_modules/.bin/playwright test -c web/test/browser-audio
+
+      - name: Browser files on NTFS (OPFS and the Node shim, a scripted agent, swap files, interrupted round starts)
+        run: |
+          if [ -f web/test/browser/playwright.config.ts ]; then
+            node_modules/.bin/playwright test -c web/test/browser
+          else
+            echo "::warning::web/test/browser/playwright.config.ts is missing, so the browser-files suite didn't run"
+          fi
+
+      - name: Keep the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-windows
           path: |
             playwright-report/
             test-results/

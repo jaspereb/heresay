@@ -7,7 +7,7 @@ test('the sample opens with three unsent notes, under the CSP, with nothing off-
   const { errors, offsite } = await openDemo(page);
   await expect(page.locator('.sb-title')).toContainText('Notes');
   await expect(page.locator('.sb-title .count')).toHaveText('3');
-  await expect(page.getByTestId('hint')).toHaveText('Click the page to add your own note. Here you type; in the Mac app you speak.');
+  await expect(page.getByTestId('hint')).toHaveText('Click the page to add your own note. Here you type; in the app you speak.');
   await expect(page.getByTestId('send')).toContainText('Send 3 notes to demo agent');
   await expect(page.getByTestId('doc-name')).toHaveText('Riverbend grant application.pdf');
   await expect(page.getByTestId('doc-sub')).toHaveText('Version 1 · 3 notes · Saved');

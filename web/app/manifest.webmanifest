@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "Heresay",
+  "short_name": "Heresay",
+  "description": "Click a spot on a PDF and say what to change. Your AI agent does the edits.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#E4E4E8",
+  "theme_color": "#F4F4F6",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    { "action": "./", "accept": { "application/pdf": [".pdf"] }, "launch_type": "multiple-clients" }
+  ]
+}

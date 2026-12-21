@@ -75,7 +75,7 @@ export const COPY = {
 
   // §5 first run
   hintMac: 'Click where something should change and say it. Drag to mark an area.',
-  hintDemo: 'Click the page to add your own note. Here you type; in the Mac app you speak.',
+  hintDemo: 'Click the page to add your own note. Here you type; in the app you speak.',
   primer: 'Heresay records your notes with the microphone. Speech becomes text on this Mac.',
   continue: 'Continue',
   speechOffline: 'Speech needs a one-time download from Apple. Type for now.',
@@ -229,4 +229,121 @@ export function versionLine(round: number, rest: string): string {
 /** A name an agent gave itself (agent.json), or one the UI chose: invisible characters shown, at most 40 characters. */
 export function agentDisplayName(name: string): string {
   return ellipsize(visible(name.replace(/\s+/g, ' ').trim()), 40);
+}
+
+// ---------------------------------------------------------------- the browser app (SPEC-2 §4, §5), word for word
+
+export const BROWSER = {
+  // §5.1 start screen
+  tagline: 'Click a spot on a PDF and say what to change. Your AI agent does the edits.',
+  dropHere: 'Or drop a PDF here.',
+  otherBrowser: 'Heresay is tested in Chrome and Edge. Other browsers may work.',
+  recent: 'Recent',
+  removeFromList: 'Remove from this list',
+  remove: 'Remove',
+  install: 'Install Heresay',
+  installLine: 'Opens PDFs from File Explorer and runs in its own window.',
+  installed: 'Heresay is installed. You can close this tab.',
+  footer: 'Heresay is a web page that runs on this computer. It never uploads anything. Your agent sees what you send it.',
+  licences: 'Licences',
+  privacy: 'Privacy',
+  missing: (pdf: string) => `Can't find ${pdf}. It may have moved.`,
+
+  // §5.2 unsupported browser, §4.2 inside a frame
+  unsupportedTitle: 'Heresay needs Chrome or Edge on a computer.',
+  unsupportedBody: "This browser can't let Heresay save notes next to your PDF.",
+  tryDemo: 'Try the demo',
+  downloadMac: 'Download for Mac',
+  howToInstall: 'How to install',
+  framed: 'Open Heresay in its own tab.',
+  openHeresay: 'Open Heresay',
+
+  // §5.3 folder sheet, §4.7
+  folderTitle: "Let Heresay use this PDF's folder",
+  folderBody: (pdf: string) => `Heresay keeps your notes in a folder next to ${pdf}, so your agent can read them. Choose the folder it's in, or your project folder. Your browser will ask if Heresay may edit files there.`,
+  chooseFolder: 'Choose folder…',
+  cancel: 'Cancel',
+  folderSmall: "Heresay can only use folders you choose. You can remove access in your browser's site settings.",
+  notInside: (pdf: string) => `That folder doesn't hold ${pdf}. Choose the folder it's in (the picker opens there).`,
+  readOnly: 'Heresay needs to save notes next to the PDF. Choose the folder again and allow editing.',
+  folderAllowed: 'Folder allowed.',
+
+  // §5.4 blocked folder
+  blockedTitle: "Did your browser say it can't use this folder?",
+  blockedBody: (pdf: string) => `Chrome and Edge don't let websites use some folders, such as the top of Documents, Desktop and Downloads. Move ${pdf} into a folder of its own, for example Documents\\Reviews, and open it again.`,
+
+  // §5.5 allow card, §4.8
+  allowCard: (folder: string) => `Heresay needs your OK again to use the folder "${folder}".`,
+  allow: 'Allow',
+  allowHint: 'Choose "Allow on every visit", or install Heresay, so it doesn\'t ask again.',
+
+  // §4.19 the sample
+  sampleTitle: 'Open the sample',
+  sampleBody: 'The sample is a 2-page grant application with three mistakes to find. Heresay saves it in a folder you choose, so your agent can practise on it.',
+
+  // §5.6 the ⋯ menu
+  more: 'More',
+  menuWhole: 'Note on the whole document',
+  menuConnect: 'Connect your agent…',
+  menuWhere: 'Where are my notes?',
+  menuOpenAnother: 'Open another PDF…',
+  menuClose: 'Close review',
+  menuKeys: 'Keyboard shortcuts',
+  menuAbout: 'About Heresay',
+  whereNotes: (parts: readonly string[]) => `Your notes are in ${parts.join(' › ')}, next to the PDF.`,
+  copyPath: 'Copy path',
+  pathCopied: 'Path copied',
+
+  // §5.8 primer, §5.9 speech, §5.10 microphone
+  primer: 'Heresay records your notes with the microphone. Speech becomes text on this computer.',
+  speechDownload: 'Speech needs a one-time download from your browser. Type for now, or download it.',
+  download: 'Download',
+  speechDownloading: 'Downloading speech… You can keep typing.',
+  speechReady: 'Speech is ready.',
+  speechUnavailable: "Speech-to-text isn't available in this browser. Your audio is saved; type what you said.",
+  speechFailedNote: "Couldn't turn this recording into text. Type what you said.",
+  type: 'Type',
+  speechNoWords: "Speech isn't working in this browser right now. Your audio is saved; type what you said.",
+  micBlocked: 'The microphone is off for Heresay. You can type your notes instead. To turn it on, click the icon at the left of the address bar (or ⋯ › Site settings in the Heresay window) and allow the microphone.',
+  micBlockedSaid: 'Microphone blocked.',
+  notHearing: (device: string | null) => device ? `Not hearing anything. Check the microphone (${device}).` : 'Not hearing anything. Check your microphone.',
+
+  // §5.11 Connect sheet (browser)
+  codeSteps: ['Open a terminal in your project folder, the one that holds the PDF or a folder above it, and run ', 'claude', '.'] as const,
+  codexSteps: ['Open a terminal in your project folder and run ', 'codex', '.'] as const,
+  pasteStep: ['Press ', 'Send to agent', ' and paste the message.'] as const,
+  codeWindows: ['On Windows, Claude Code works in PowerShell, Git Bash or WSL. In WSL, keep the project on the Windows drive (', '/mnt/c/…', '), so Heresay and Claude see the same files.'] as const,
+  filesNoSetup: 'No setup. Start your agent in the folder that holds the PDF, or a folder above it. Send copies a message that points it at the instructions in the notes folder.',
+  notYetTested: 'not yet tested',
+
+  // §5.12 Message copied (browser)
+  pasteIt: (paste: string, enter: string) => `Paste it into your agent (${paste}) and press ${enter}. Replies will appear here.`,
+  whereTip: 'If your agent asks where the PDF is: in File Explorer, select it and press Ctrl+Shift+C to copy its full path.',
+  whereTipMac: 'If your agent asks where the PDF is: in Finder, select it and press ⌥⌘C to copy its full path.',
+  dontShowAgain: "Don't show again",
+  ok: 'OK',
+  copyYourself: 'Copy the message',
+  copyYourselfText: (copyKey: string) => `Heresay couldn't copy it for you. Press ${copyKey} to copy it, then paste it into your agent.`,
+
+  // §5.13 other messages
+  busy: 'This review is already open in another Heresay window.',
+  closeWindow: 'Close this window',
+  lostAccess: (folder: string) => `Heresay lost access to the folder "${folder}". Your notes are kept in memory.`,
+  recovered: 'Recovered a recording from last time.',
+  update: 'A new version of Heresay is ready.',
+  reload: 'Reload',
+} as const;
+
+/** "just now", "5 min ago", "3 hours ago", "yesterday", "4 days ago", then the date: when a recent review was opened. */
+export function openedAgo(fromMs: number, nowMs: number): string {
+  const s = Math.max(0, Math.round((nowMs - fromMs) / 1000));
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const hr = Math.round(m / 60);
+  if (hr < 24) return hr === 1 ? '1 hour ago' : `${hr} hours ago`;
+  const d = Math.round(hr / 24);
+  if (d === 1) return 'yesterday';
+  if (d < 14) return `${d} days ago`;
+  return new Date(fromMs).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }

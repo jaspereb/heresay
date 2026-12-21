@@ -1,16 +1,32 @@
 #!/usr/bin/env node
 // Builds the web UI with esbuild.
-//   node scripts/build-web.mjs          → dist/web/ (the Mac app's Resources/web) and dist/site/demo/ (the browser demo)
-//   node scripts/build-web.mjs --site   → the same, plus the rest of the site (site/ → dist/site/, licences)
+//   node scripts/build-web.mjs              → dist/web/ (the Mac app's Resources/web) and dist/site/demo/ (the demo)
+//   node scripts/build-web.mjs --site       → the same, plus the browser app (dist/site/app/) and the rest of the site
+//                                              (site/ → dist/site/, licences)
+//   node scripts/build-web.mjs --app        → the browser app only (dist/site/app/)
+//   node scripts/build-web.mjs --test-app   → the browser app's test build only (dist/test-app/app/), from
+//                                              entry-browser-test.ts. Never part of dist/site; may be given with --site.
+// Settings (environment):
+//   HERESAY_APP_URL      the browser app's address, for the site's links to it (default APP_URL_DEFAULT in names.ts)
+//   HERESAY_APP_DIR      with --site: an app built elsewhere (pages.yml builds it from the latest release tag) to use as
+//                        dist/site/app/ instead of building this checkout's; it gets the same checks. "none": no app.
+//   HERESAY_RELEASE_JSON `gh release view --json tagName,assets` output, for the download line
 // PDF.js is not bundled: it is copied, with its licence headers, to pdfjs/ beside app.js (ARCHITECTURE §11).
 import * as esbuild from 'esbuild';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { APP_CSP, APP_URL_DEFAULT, BUILD } from '../web/src/host/browser/names.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const withSite = process.argv.includes('--site');
+const args = process.argv.slice(2);
+for (const a of args) if (!['--site', '--app', '--test-app'].includes(a)) throw new Error(`build-web: unknown option ${a}`);
+const withSite = args.includes('--site');
+const withApp = withSite || args.includes('--app');
+const withTestApp = args.includes('--test-app');
+const withMacAndDemo = withSite || (!withApp && !withTestApp);
 const dist = join(root, 'dist');
 const pdfjs = join(root, 'node_modules', 'pdfjs-dist');
 
@@ -19,6 +35,17 @@ const pdfjs = join(root, 'node_modules', 'pdfjs-dist');
 const DEMO_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; " +
   "img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; " +
   "object-src 'none'; base-uri 'none'; form-action 'none'";
+
+/** A string only the Mac host has, and one only the demo host has: each bundle must hold only its own host. */
+const MAC_HOST_MARK = 'messageHandlers';
+const DEMO_HOST_MARK = 'The demo has no microphone';
+/** Names only test code uses (scripts/check-forbidden.sh bans them in web/src outside entry-browser-test.ts). */
+const TEST_NAMES = /\b__(test|fsa)\b|\bShim[A-Za-z]*Handle\b/;
+/** The browser app is for Chrome and Edge (SPEC-2 §4.2). */
+const APP_TARGET = 'chrome120';
+/** The browser app's address for the site's links (ARCH-2 §2 build rule). Site pages write it as APP_URL_TOKEN. */
+const appUrl = readAppUrl();
+const APP_URL_TOKEN = '{{appUrl}}';
 
 /** Keeps `import … from 'pdfjs-dist…'` out of the bundle: it loads ./pdfjs/pdf.min.mjs at run time instead. */
 const pdfjsExternal = {
@@ -88,6 +115,16 @@ function listFiles(dir) {
 const page = readFileSync(join(root, 'web', 'index.html'), 'utf8');
 if (/http-equiv\s*=\s*["']?Content-Security-Policy/i.test(page)) throw new Error('web/index.html must not carry a CSP meta: the app sends it as a header');
 
+const built = [];
+if (withMacAndDemo) await buildMacAndDemo();
+if (withApp) await buildBrowserApp();
+if (withTestApp) await buildTestApp();
+if (withSite) buildSite(join(dist, 'site'));
+// Whatever was built, nothing test-only may be in dist/site (ARCH-2 §15, §16.1).
+if (withApp || withTestApp) checkNoTestCode(join(dist, 'site'));
+console.log(`build-web: ${built.join(', ')} · Heresay ${pkg.version}`);
+
+async function buildMacAndDemo() {
 // Mac app UI.
 const web = join(dist, 'web');
 rmSync(web, { recursive: true, force: true });
@@ -114,7 +151,9 @@ copySample(join(demo, 'sample'));
 // Neither bundle may carry the other's host.
 const macJs = readFileSync(join(web, 'app.js'), 'utf8');
 const demoJs = readFileSync(join(demo, 'app.js'), 'utf8');
-if (macJs.includes('The demo has no microphone') || demoJs.includes('messageHandlers')) throw new Error('a host leaked into the wrong bundle');
+if (macJs.includes(DEMO_HOST_MARK) || demoJs.includes(MAC_HOST_MARK)) throw new Error('a host leaked into the wrong bundle');
+built.push(`dist/web (${files.length} files)`, 'dist/site/demo');
+}
 
 /** The demo's sample (samples/riverbend, made by scripts/make-sample.mjs): the PDFs it can show, and demo.json with
  *  the starting state and the demo agent's script. */
@@ -134,13 +173,171 @@ function copySample(to) {
   writeFileSync(join(to, 'demo.json'), JSON.stringify({ ...rest, script: agent }));
 }
 
-if (withSite) buildSite(join(dist, 'site'));
+// ---- The browser app (ARCH-2 §12, §15) ----
+
+/** dist/site/app/: the browser app, built from this checkout, or (HERESAY_APP_DIR, with --site) copied from a build of
+ *  the latest release so a push to main never changes the app people use (ARCH-2 §17). Checked either way. */
+async function buildBrowserApp() {
+  const out = join(root, BUILD.out);
+  rmSync(out, { recursive: true, force: true });
+  const from = withSite ? process.env.HERESAY_APP_DIR : undefined;
+  if (from === 'none') {
+    built.push(`no ${BUILD.out} (HERESAY_APP_DIR=none)`);
+    return;
+  }
+  if (from) {
+    const dir = isAbsolute(from) ? from : resolve(root, from);
+    if (!existsSync(join(dir, 'index.html'))) throw new Error(`HERESAY_APP_DIR ${from} holds no app (no index.html)`);
+    cpSync(dir, out, { recursive: true });
+    const { version } = checkApp(out, { test: false });
+    built.push(`${BUILD.out} (Heresay ${version}, from HERESAY_APP_DIR)`);
+    return;
+  }
+  await appBundle(join(root, BUILD.entry), out, { test: false });
+  const { count } = checkApp(out, { test: false });
+  built.push(`${BUILD.out} (${count} files)`);
+}
+
+/** dist/test-app/app/: the same app from entry-browser-test.ts, which takes OPFS or Node-shim pickers (ARCH-2 §16.1).
+ *  Laid out as the site has it, so serve.mjs serves it at /app/ and /heresay/app/. */
+async function buildTestApp() {
+  const out = join(root, BUILD.testOut, 'app');
+  rmSync(join(root, BUILD.testOut), { recursive: true, force: true });
+  await appBundle(join(root, BUILD.testEntry), out, { test: true });
+  const { count } = checkApp(out, { test: true });
+  built.push(`${BUILD.testOut} (${count} files)`);
+}
+
+/** app.js (+ app.css), sw.js and poll-worker.js, PDF.js, the manifest, icons and sample, index.html and app-files.json. */
+async function appBundle(entry, out, { test }) {
+  for (const f of [entry, BUILD.serviceWorker, BUILD.pollWorker, BUILD.manifest, BUILD.icons]) {
+    const p = isAbsolute(f) ? f : join(root, f);
+    if (!existsSync(p)) throw new Error(`build-web: ${relative(root, p)} is missing`);
+  }
+  const common = {
+    bundle: true, platform: 'browser', target: APP_TARGET, minify: true, sourcemap: false, legalComments: 'eof',
+    charset: 'utf8', define: { __HERESAY_VERSION__: JSON.stringify(pkg.version) }, logLevel: 'warning', metafile: true,
+    absWorkingDir: root,
+  };
+  const results = [
+    await esbuild.build({
+      ...common, format: 'esm', plugins: [pdfjsExternal], outdir: out, entryNames: '[name]',
+      entryPoints: { app: entry, 'app-css': join(root, 'web', 'src', 'styles', 'app.css') },
+    }),
+    // The two workers are classic scripts: no import or export, scope ./ for the service worker.
+    await esbuild.build({ ...common, format: 'iife', entryPoints: [join(root, BUILD.serviceWorker)], outfile: join(out, 'sw.js') }),
+    await esbuild.build({ ...common, format: 'iife', entryPoints: [join(root, BUILD.pollWorker)], outfile: join(out, 'poll-worker.js') }),
+  ];
+  cpSync(join(out, 'app-css.css'), join(out, 'app.css'));
+  rmSync(join(out, 'app-css.css'));
+  // What went into each bundle: test code only ever into the test app (ARCH-2 §16.1).
+  const testCode = results.flatMap((r) => Object.keys(r.metafile.inputs))
+    .filter((f) => f.split(/[\\/]/).join('/').startsWith('web/test/') || f.endsWith(BUILD.testEntry.split('/').pop()));
+  if (!test && testCode.length) throw new Error(`build-web: test code in ${relative(root, out)}: ${testCode.join(', ')}`);
+
+  copyPdfjs(out);
+  cpSync(join(root, BUILD.manifest), join(out, 'manifest.webmanifest'));
+  cpSync(join(root, BUILD.icons), join(out, 'icons'), { recursive: true });
+  mkdirSync(join(out, 'sample'), { recursive: true });
+  cpSync(join(root, 'samples', 'riverbend', 'v1.pdf'), join(out, 'sample', 'riverbend.pdf'));
+  writeFileSync(join(out, 'index.html'), appPage());
+  writeAppFiles(out);
+}
+
+/** web/index.html with the CSP first in <head>, then the referrer rule, manifest, icon, colour and description. */
+function appPage() {
+  const head = [
+    `<meta http-equiv="Content-Security-Policy" content="${APP_CSP}">`,
+    '<meta name="referrer" content="no-referrer">',
+  ].join('\n');
+  return page.replace(/<head>\n?/, (m) => `${m}${head}\n`)
+    .replace(/<title>[^<]*<\/title>/, '<title>Heresay</title>\n<meta name="description" content="Click a spot on a PDF and say what to change. Your AI agent does the edits.">')
+    .replace('<link rel="icon" href="data:,">', [
+      '<link rel="icon" href="icons/icon.svg" type="image/svg+xml">',
+      '<link rel="manifest" href="manifest.webmanifest">',
+      '<meta name="theme-color" content="#F4F4F6">',
+    ].join('\n'));
+}
+
+/** app-files.json: `{"version", "files": {path: sha256}}` for every file of the app except sw.js and the list itself,
+ *  paths relative to the app folder. The service worker caches exactly these (ARCH-2 §12.3). */
+function writeAppFiles(out) {
+  writeFileSync(join(out, BUILD.fileList), JSON.stringify({ version: pkg.version, files: appFileHashes(out) }, null, 1) + '\n');
+}
+function appFileHashes(out) {
+  const files = {};
+  for (const f of listFiles(out)) {
+    if (f === 'sw.js' || f === BUILD.fileList) continue;
+    files[f] = createHash('sha256').update(readFileSync(join(out, f))).digest('hex');
+  }
+  return files;
+}
+
+/** The app's checks (ARCH-2 §13.1, §15): CSP first in <head> and exactly APP_CSP; no inline script or on…= handler;
+ *  only its own host in app.js; the manifest's fixed id and scope; app-files.json matches the files. */
+function checkApp(out, { test }) {
+  const where = relative(root, out);
+  const fail = (msg) => { throw new Error(`build-web: ${where}: ${msg}`); };
+  const html = readFileSync(join(out, 'index.html'), 'utf8');
+  const csp = /^<head>\s*<meta http-equiv="Content-Security-Policy" content="([^"]*)">/m.exec(html.slice(html.indexOf('<head>')));
+  if (!csp) fail('the Content-Security-Policy meta must be the first thing in <head>');
+  if (csp[1] !== APP_CSP) fail('the Content-Security-Policy is not APP_CSP (names.ts)');
+  if (!html.includes('<meta name="referrer" content="no-referrer">')) fail('no referrer rule');
+  for (const f of listFiles(out).filter((x) => x.endsWith('.html'))) {
+    const h = readFileSync(join(out, f), 'utf8');
+    if (/<script(?![^>]*\bsrc=)[^>]*>/i.test(h)) fail(`${f}: an inline <script>`);
+    if (/<[^>]+\son[a-z]+\s*=/i.test(h)) fail(`${f}: an on…= event attribute`);
+    const offsite = h.match(/\b(?:src|href)\s*=\s*["']?\s*(?:https?:)?\/\//i);
+    if (offsite) fail(`${f}: names another site (${offsite[0]})`);
+  }
+  const js = readFileSync(join(out, 'app.js'), 'utf8');
+  if (js.includes(MAC_HOST_MARK) || js.includes(DEMO_HOST_MARK)) fail('app.js holds the Mac or demo host');
+  for (const w of ['sw.js', 'poll-worker.js']) {
+    if (/^\s*(import|export)\b/m.test(readFileSync(join(out, w), 'utf8'))) fail(`${w} must be a classic script (no import or export)`);
+  }
+  const manifest = JSON.parse(readFileSync(join(out, 'manifest.webmanifest'), 'utf8'));
+  if (manifest.id !== './' || manifest.scope !== './' || manifest.start_url !== './') fail('the manifest must keep id, scope and start_url "./"');
+  const list = JSON.parse(readFileSync(join(out, BUILD.fileList), 'utf8'));
+  const actual = appFileHashes(out);
+  if (typeof list.version !== 'string' || JSON.stringify(list.files) !== JSON.stringify(actual)) {
+    fail(`${BUILD.fileList} doesn't match the files (rebuild it)`);
+  }
+  for (const f of ['index.html', 'app.js', 'app.css', 'poll-worker.js', 'manifest.webmanifest', 'sample/riverbend.pdf', 'pdfjs/pdf.min.mjs']) {
+    if (!(f in actual)) fail(`${f} is missing`);
+  }
+  if (!test) checkNoTestCode(out);
+  return { count: Object.keys(actual).length + 2, version: list.version };
+}
+
+/** No test-only name, and nothing from web/test/, anywhere under `dir` (dist/site): ARCH-2 §16.1 "never in production". */
+function checkNoTestCode(dir) {
+  if (!existsSync(dir)) return;
+  for (const f of listFiles(dir)) {
+    if (!/\.(m?js|html|json|css|webmanifest)$/.test(f)) continue;
+    const text = readFileSync(join(dir, f), 'utf8');
+    const hit = text.match(TEST_NAMES) ?? text.match(/web\/test\//);
+    if (hit) throw new Error(`build-web: ${relative(root, join(dir, f))} holds test-only code (${hit[0]})`);
+  }
+}
+
+/** HERESAY_APP_URL, or APP_URL_DEFAULT: an https address ending in /, or a local one for testing. */
+function readAppUrl() {
+  const url = process.env.HERESAY_APP_URL || APP_URL_DEFAULT;
+  let u;
+  try { u = new URL(url); } catch { throw new Error(`HERESAY_APP_URL is not an address: ${url}`); }
+  const local = u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+  if ((u.protocol !== 'https:' && !local) || !u.pathname.endsWith('/') || u.search || u.hash || u.username || u.password) {
+    throw new Error(`HERESAY_APP_URL must be an https:// address ending in / (got ${url})`);
+  }
+  return u.href;
+}
 
 /** The GitHub Pages site (SPEC §11): site/ as is, plus /licenses/ and the release's version and size. Every page is
  *  static, works without JavaScript (except /demo/), and loads nothing from another site. */
 function buildSite(site) {
   for (const name of readdirSync(join(root, 'site'))) {
-    if (name !== 'demo') cpSync(join(root, 'site', name), join(site, name), { recursive: true });
+    if (name === 'demo' || name === 'app') throw new Error(`site/${name}: that folder is built, not copied`);
+    cpSync(join(root, 'site', name), join(site, name), { recursive: true });
   }
   buildLicenses(join(site, 'licenses'));
 
@@ -150,16 +347,19 @@ function buildSite(site) {
   const line = release.version
     ? `Version ${release.version}${release.dmgBytes ? ` · ${(release.dmgBytes / 1e6).toFixed(1)} MB` : ''}`
     : 'The latest version';
-  for (const f of listFiles(site).filter((f) => f.endsWith('.html'))) {
+  // The app's own files are checked by checkApp and never changed after app-files.json is written.
+  const pages = listFiles(site).filter((f) => !f.startsWith('app/'));
+  for (const f of pages.filter((f) => f.endsWith('.html'))) {
     const p = join(site, f);
-    const html = readFileSync(p, 'utf8').replace(/<!--release-->[\s\S]*?<!--\/release-->/g, line);
+    const html = readFileSync(p, 'utf8').replace(/<!--release-->[\s\S]*?<!--\/release-->/g, line)
+      .replaceAll(APP_URL_TOKEN, esc(appUrl));
     writeFileSync(p, html);
     checkPage(f, html);
   }
-  for (const f of listFiles(site).filter((f) => /\.(css|svg)$/.test(f))) checkAsset(f, readFileSync(join(site, f), 'utf8'));
+  for (const f of pages.filter((f) => /\.(css|svg)$/.test(f))) checkAsset(f, readFileSync(join(site, f), 'utf8'));
   const placeholders = listFiles(site).filter((f) => f.endsWith('.html'))
     .reduce((n, f) => n + (readFileSync(join(site, f), 'utf8').match(/data-screenshot=/g)?.length ?? 0), 0);
-  if (placeholders) console.log(`build-web: ${placeholders} install illustrations still wait for macOS screenshots (data-screenshot)`);
+  if (placeholders) console.log(`build-web: ${placeholders} install illustrations are still drawings waiting for screenshots (data-screenshot)`);
 }
 
 /** HERESAY_RELEASE_JSON names a file holding `gh release view --json tagName,assets`. Missing or unreadable: unknown. */
@@ -180,6 +380,7 @@ function readRelease() {
 
 /** Site pages: the CSP comes first in <head>, and nothing loads from another site. */
 function checkPage(name, html) {
+  if (html.includes(APP_URL_TOKEN)) throw new Error(`site/${name}: ${APP_URL_TOKEN} was not replaced`);
   if (!/<head>\s*<meta http-equiv="Content-Security-Policy" content="default-src 'none';/.test(html)) {
     throw new Error(`site/${name}: the Content-Security-Policy meta must be the first thing in <head>`);
   }
@@ -280,7 +481,8 @@ function sitePage({ title, description, up, body, main }) {
     <a class="brand" href="${up}" aria-label="Heresay home"><img src="${up}assets/icon.svg" alt="" width="30" height="30"><span class="wordmark">heresay</span></a>
     <nav aria-label="Site">
       <a href="${up}demo/">Demo</a>
-      <a href="${up}install/">Install</a>
+      <a href="${up}install/">Mac</a>
+      <a href="${up}windows/">Windows</a>
       <a class="hide-narrow" href="https://github.com/jaspereb/heresay">GitHub</a>
     </nav>
   </div>
@@ -304,4 +506,3 @@ ${body}
 `;
 }
 
-console.log(`build-web: dist/web (${files.length} files), dist/site/demo${withSite ? ', dist/site' : ''} · Heresay ${pkg.version}`);

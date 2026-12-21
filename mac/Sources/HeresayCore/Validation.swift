@@ -175,8 +175,8 @@ public enum ProtocolValidation {
             guard ProtocolID.matches(c.change, ProtocolID.change), c.page >= 1 else {
                 throw ValidationError("notes.json: check[\(i)] is not valid")
             }
-            try text(c.quote, "check[\(i)].quote")
-            try text(c.replacement, "check[\(i)].replacement", limit: ProtocolLimits.replacement)
+            try text(c.quote, "notes.json: check[\(i)].quote")
+            try text(c.replacement, "notes.json: check[\(i)].replacement", limit: ProtocolLimits.replacement)
         }
     }
 

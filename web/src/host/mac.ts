@@ -46,7 +46,8 @@ export function createMacHost(): Host {
     transcribe: (audioId) => call<void>('speech.transcribe', { audioId }),
     audioUrl: (audioId) => {
       if (!AUDIO_ID.test(audioId)) throw new Error(`E_INVALID: bad audio id ${audioId}`);
-      return `heresay://local/audio/${audioId}.m4a`;
+      // No extension: the app serves the .m4a, or a browser's .webm (PROTOCOL.md §12).
+      return `heresay://local/audio/${audioId}`;
     },
     copy: (text) => call<void>('ui.copy', { text }),
     reveal: () => call<void>('ui.reveal'),

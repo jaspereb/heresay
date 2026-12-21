@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="360" viewBox="0 0 720 360" font-family="'Segoe UI', system-ui, -apple-system, sans-serif">
+<title>A drawing of Heresay’s folder sheet and the browser’s edit-files prompt</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E9EBEF"/><stop offset="1" stop-color="#DDE2EA"/></linearGradient>
+<filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feGaussianBlur in="SourceAlpha" stdDeviation="9"/><feOffset dy="5"/><feComponentTransfer><feFuncA type="linear" slope=".2"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect width="720" height="360" fill="url(#bg)"/>
+<!-- 1. Heresay's sheet -->
+<g filter="url(#sh)"><rect x="34" y="52" width="318" height="250" rx="14" fill="#FFFFFF"/></g>
+<circle cx="62" cy="80" r="13" fill="#0B63CE"/><text x="62" y="85" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">1</text>
+<text x="56" y="122" font-size="16" font-weight="600" fill="#1D1D1F">Let Heresay use this PDF’s folder</text>
+<text font-size="13" fill="#6E6E73"><tspan x="56" y="148">Heresay keeps your notes in a folder next</tspan><tspan x="56" y="166">to review.pdf, so your agent can read them.</tspan><tspan x="56" y="184">Choose the folder it’s in, or your project</tspan><tspan x="56" y="202">folder. Your browser will ask if Heresay</tspan><tspan x="56" y="220">may edit files there.</tspan></text>
+<rect x="56" y="244" width="130" height="34" rx="8" fill="#0B63CE"/>
+<text x="121" y="266" text-anchor="middle" font-size="13.5" font-weight="600" fill="#FFFFFF">Choose folder…</text>
+<rect x="196" y="244" width="84" height="34" rx="8" fill="#FFFFFF" stroke="#C9C9CE"/>
+<text x="238" y="266" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1D1D1F">Cancel</text>
+<!-- arrow -->
+<path d="M364 176h22" stroke="#6E6E73" stroke-width="2.5" stroke-linecap="round"/><path d="M382 168l10 8-10 8" fill="none" stroke="#6E6E73" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<!-- 2. the browser's prompt -->
+<g filter="url(#sh)"><rect x="404" y="82" width="282" height="190" rx="12" fill="#FFFFFF"/></g>
+<circle cx="430" cy="108" r="13" fill="#0B63CE"/><text x="430" y="113" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">2</text>
+<text x="424" y="148" font-size="16" font-weight="600" fill="#1D1D1F">Let site edit files?</text>
+<text font-size="13" fill="#6E6E73"><tspan x="424" y="174">jaspereb.github.io will be able to edit</tspan><tspan x="424" y="192">files in my-project.</tspan></text>
+<rect x="494" y="220" width="94" height="34" rx="8" fill="#0B63CE"/>
+<text x="541" y="242" text-anchor="middle" font-size="13.5" font-weight="600" fill="#FFFFFF">Edit files</text>
+<rect x="596" y="220" width="76" height="34" rx="8" fill="#FFFFFF" stroke="#C9C9CE"/>
+<text x="634" y="242" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1D1D1F">Cancel</text>
+<!-- label -->
+<rect x="620" y="314" width="66" height="22" rx="11" fill="#1D1D1F" opacity=".72"/>
+<text x="653" y="329" text-anchor="middle" font-size="11.5" font-weight="600" fill="#FFFFFF">Drawing</text>
+</svg>

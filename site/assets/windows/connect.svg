@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="360" viewBox="0 0 720 360" font-family="'Segoe UI', system-ui, -apple-system, sans-serif">
+<title>A drawing of PowerShell running claude in a project folder, beside Heresay’s Message copied sheet</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E9EBEF"/><stop offset="1" stop-color="#DDE2EA"/></linearGradient>
+<filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feGaussianBlur in="SourceAlpha" stdDeviation="9"/><feOffset dy="5"/><feComponentTransfer><feFuncA type="linear" slope=".2"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect width="720" height="360" fill="url(#bg)"/>
+<!-- PowerShell -->
+<g filter="url(#sh)"><rect x="30" y="40" width="400" height="280" rx="10" fill="#0C1E3C"/></g>
+<path d="M30 50a10 10 0 0 1 10-10h380a10 10 0 0 1 10 10v20H30Z" fill="#1F2B40"/>
+<text x="46" y="59" font-size="12" fill="#D6DCE6">Windows PowerShell</text>
+<g stroke="#AAB4C3" stroke-width="1.4" stroke-linecap="round"><path d="M366 55h10M392 50l9 9M401 50l-9 9"/></g>
+<g font-family="Consolas, ui-monospace, Menlo, monospace" font-size="13">
+<text x="46" y="100" fill="#EEEEEE">PS C:\Users\you\my-project&gt; <tspan fill="#FFE27A">claude</tspan></text>
+<text x="46" y="140" fill="#9FB0C8">&gt; I left voice notes in Heresay on the</text>
+<text x="62" y="160" fill="#9FB0C8">PDF at "my-project/grants/review.pdf".</text>
+<text x="62" y="180" fill="#9FB0C8">Read ".../AGENT-INSTRUCTIONS.md" …</text>
+<text x="46" y="220" fill="#EEEEEE">● Reading the notes…</text>
+<rect x="46" y="240" width="9" height="16" fill="#EEEEEE"/>
+</g>
+<!-- Heresay's Message copied sheet -->
+<g filter="url(#sh)"><rect x="452" y="96" width="240" height="172" rx="14" fill="#FFFFFF"/></g>
+<text x="474" y="132" font-size="16" font-weight="600" fill="#1D1D1F">Message copied</text>
+<text font-size="13" fill="#6E6E73"><tspan x="474" y="158">Paste it into your agent (Ctrl+V)</tspan><tspan x="474" y="176">and press Enter. Replies will</tspan><tspan x="474" y="194">appear here.</tspan></text>
+<rect x="606" y="218" width="64" height="32" rx="8" fill="#0B63CE"/>
+<text x="638" y="239" text-anchor="middle" font-size="13.5" font-weight="600" fill="#FFFFFF">OK</text>
+<!-- label -->
+<rect x="626" y="314" width="66" height="22" rx="11" fill="#1D1D1F" opacity=".72"/>
+<text x="659" y="329" text-anchor="middle" font-size="11.5" font-weight="600" fill="#FFFFFF">Drawing</text>
+</svg>

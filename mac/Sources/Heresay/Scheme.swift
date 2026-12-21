@@ -4,7 +4,8 @@
 // | /ui/<path>             | Resources/web files listed in the build's ui-files.json         |
 // | /doc/current.pdf       | history/round-N/document.pdf, the current round's copy          |
 // | /doc/incoming.pdf      | the live PDF, only while its hash differs from the copy         |
-// | /audio/<audio id>.m4a  | audio/<audio id>.m4a; the id must match its pattern             |
+// | /audio/<audio id>      | audio/<audio id>.m4a, else audio/<audio id>.webm (a browser's)  |
+// | /audio/<audio id>.m4a  | the same (1.0's address); the id must match its pattern         |
 //
 // Every response carries the exact Content-Type, Content-Length, the CSP, nosniff and no-store. Queries, fragments,
 // "..", "." and any percent-encoding are refused. PDFs and audio also answer byte ranges (WebKit's media player asks
@@ -56,8 +57,8 @@ enum Scheme {
             case "incoming.pdf": return .doc(current: false)
             default: return nil
             }
-        case "audio" where segments.count == 2 && segments[1].hasSuffix(".m4a"):
-            let id = String(segments[1].dropLast(4))
+        case "audio" where segments.count == 2:
+            let id = segments[1].hasSuffix(".m4a") ? String(segments[1].dropLast(4)) : String(segments[1])
             return AudioFiles.isAudioId(id) ? .audio(id) : nil
         default:
             return nil
@@ -75,18 +76,22 @@ enum Scheme {
         case "png": "image/png"
         case "pdf": "application/pdf"
         case "m4a": "audio/mp4"
+        case "webm": "audio/webm"
         default: "application/octet-stream" // .bcmap, .pfb, .icc, licence files
         }
     }
 
     static func headers(mime: String, length: Int) -> [String: String] {
-        [
+        var h = [
             "Content-Type": mime,
             "Content-Length": String(length),
             "Content-Security-Policy": csp,
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         ]
+        // The PDF and recordings can be read in parts (the <audio> element seeks with Range requests).
+        if mime == "application/pdf" || mime.hasPrefix("audio/") { h["Accept-Ranges"] = "bytes" }
+        return h
     }
 
     /// Parses a single `Range: bytes=a-b`, `bytes=a-` or `bytes=-n` against a body of `total` bytes.
@@ -117,7 +122,8 @@ enum Scheme {
 protocol SchemeDocument: AnyObject {
     func currentPDF() async throws -> Data
     func incomingPDF() async throws -> Data?
-    func audio(_ id: String) async throws -> Data?
+    /// A recording's bytes and its content type (audio/mp4 or audio/webm), or nil when there is none.
+    func audio(_ id: String) async throws -> (data: Data, contentType: String)?
 }
 
 /// Serves heresay://local for one window.
@@ -179,8 +185,8 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
                 guard let data = try await document.incomingPDF() else { return notFound }
                 return (200, data, Scheme.mimeType(forExtension: "pdf"))
             case .audio(let id):
-                guard let data = try await document.audio(id) else { return notFound }
-                return (200, data, Scheme.mimeType(forExtension: "m4a"))
+                guard let audio = try await document.audio(id) else { return notFound }
+                return (200, audio.data, audio.contentType)
             case .ui:
                 return notFound
             }
@@ -202,8 +208,7 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private func respond(_ task: any WKURLSchemeTask, status: Int, data: Data, mime: String) {
-        var headers = Scheme.headers(mime: mime, length: data.count)
-        if mime == "application/pdf" || mime == "audio/mp4" { headers["Accept-Ranges"] = "bytes" }
+        let headers = Scheme.headers(mime: mime, length: data.count)
         guard let url = task.request.url,
               let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
                                              headerFields: headers) else { return }
@@ -225,7 +230,6 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
         var h = Scheme.headers(mime: mime, length: range.count)
-        h["Accept-Ranges"] = "bytes"
         h["Content-Range"] = "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(data.count)"
         guard let r = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: h) else { return }
         task.didReceive(r)

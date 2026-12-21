@@ -84,9 +84,24 @@ public struct AgentDocument: Sendable {
         self.init(json: o, lines: [:])
     }
 
-    /// Parses agent.json. Throws `JSONParseError` only when it isn't JSON at all.
+    /// agent.json isn't UTF-8 (PROTOCOL.md §13.4), for example UTF-16 from Windows PowerShell 5.
+    public struct NotUTF8: Error, Equatable, Sendable {
+        public static let message = "agent.json isn't UTF-8. Write it as UTF-8 (in PowerShell: Set-Content -Encoding utf8)."
+        public init() {}
+    }
+
+    /// agent.json's text as UTF-8 bytes (PROTOCOL.md §13.4): a UTF-8 byte order mark at the start is skipped. nil when
+    /// the bytes aren't UTF-8, or hold a NUL byte (UTF-16 without a byte order mark; JSON never has one).
+    public static func utf8Body(_ data: Data) -> Data? {
+        let body = data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data[...]
+        guard !body.contains(0), String(validating: body, as: UTF8.self) != nil else { return nil }
+        return Data(body)
+    }
+
+    /// Parses agent.json. Throws `NotUTF8` when it isn't UTF-8, and `JSONParseError` when it isn't JSON at all.
     public init(data: Data) throws {
-        let parsed = try JSONParser.parse(data)
+        guard let body = Self.utf8Body(data) else { throw NotUTF8() }
+        let parsed = try JSONParser.parse(body)
         guard case .object(let o) = parsed.value else {
             throw JSONParseError(line: 1, column: 1, message: "agent.json must be a JSON object: { … }")
         }

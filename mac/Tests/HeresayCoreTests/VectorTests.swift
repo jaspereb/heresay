@@ -98,3 +98,28 @@ enum Vectors {
         #expect(pages.closestPassages(to: "completely unrelated words here", page: 1).count <= 3)
     }
 }
+
+/// The `mac` cases of protocol/vectors/instructions.json (PROTOCOL.md §11): the Mac fill of AGENT-INSTRUCTIONS.md.
+/// The `browser` cases belong to web/src/core/instructions.ts.
+@Suite struct InstructionVectorTests {
+    static let macIDs = Vectors.cases("instructions.json").filter { $0["input"]?["variant"]?.string == "mac" }.map { $0["id"]!.string! }
+
+    @Test func thereAreMacCases() { #expect(Self.macIDs.count >= 10) }
+
+    @Test(arguments: macIDs)
+    func macFill(id: String) {
+        let c = Vectors.named("instructions.json", id)
+        let input = c["input"]!
+        let got = AgentInstructions.fill(input["template"]!.string!, pdfName: input["pdfName"]!.string!,
+                                         helperPath: input["helperPath"]!.string!, folderPath: input["folderPath"]!.string!)
+        #expect(got == c["expect"]!["text"]!.string!, "\(id)")
+    }
+
+    /// The real template holds the Mac's check paragraph exactly once, so the browser can swap it.
+    @Test func theTemplateHoldsTheCheckParagraphOnce() throws {
+        let file = try JSONParser.parse(Data(contentsOf: Vectors.folder.appendingPathComponent("instructions.json"))).value
+        let paragraph = file["checkParagraph"]!["mac"]!.string!
+        let template = try String(contentsOf: Vectors.folder.deletingLastPathComponent().appendingPathComponent("AGENT-INSTRUCTIONS.md"), encoding: .utf8)
+        #expect(template.components(separatedBy: paragraph).count == 2)
+    }
+}

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta charset="utf-8">
+<title>Heresay recording test page</title>
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<p>Recording and speech tests (W-C). The automated tests run headless, with Chromium's fake microphone.</p>
+<button id="activate" type="button">Start</button>
+<section>
+<h1>Hand check: on-device speech (ARCH-2 §11.6)</h1>
+<p>For a person, in a normal Chrome window on a Mac. Download speech once, then record and say a sentence.</p>
+<p><button id="download" type="button">Download speech</button> <button id="record" type="button">Record 5 seconds</button></p>
+<pre id="out" aria-live="polite"></pre>
+</section>
+</body>
+</html>

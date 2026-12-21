@@ -622,6 +622,70 @@ kbd {
 .start-card .notice { margin-top: 16px; text-align: left; animation: none; }
 .start-card .version { margin-top: 18px; font-size: 11px; color: var(--text-tertiary); }
 
+/* ---------------- the browser app's start screen (SPEC-2 §4.1–§4.8) */
+/* `hidden` always hides in the browser app, even on elements a rule gives a display (.btn, .icon-btn). Left out of the
+   Mac and demo, so they stay exactly as 1.0. */
+.host-browser [hidden] { display: none !important; }
+.start.browser { height: auto; min-height: 100%; align-items: start; padding: 56px 24px 32px; overflow: auto; }
+.start.browser .start-card { width: min(520px, 100%); }
+.start-card h1.unsupported { font-size: 22px; line-height: 28px; }
+.start-notices, .allow-list { width: 100%; display: grid; gap: 8px; }
+.start-notices:empty, .allow-list:empty { display: none; }
+.start-notices .notice { margin-top: 0; }
+.start-card .notice .msg { text-align: left; }
+.other-browser { margin: 0 0 4px; font-size: 12.5px; line-height: 17px; color: var(--amber-text); background: var(--amber-tint); border-radius: var(--r-field); padding: 7px 12px; }
+.allow-card {
+  display: flex; align-items: flex-start; gap: 10px; text-align: left; width: 100%; padding: 12px 14px; border-radius: var(--r-card);
+  background: var(--card); box-shadow: 0 0 0 1.5px var(--blue), var(--shadow-pop); margin-bottom: 10px;
+}
+.allow-card > .ico { width: 18px; height: 18px; color: var(--blue-text); flex: none; margin-top: 1px; }
+.allow-card .msg { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; }
+.allow-card .hint { margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--text-secondary); }
+.allow-card .acts { display: flex; gap: 6px; flex: none; }
+.start-card .allow-card .btn { height: 24px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
+.recent { width: 100%; margin-top: 24px; text-align: left; }
+.recent h2 { margin: 0 0 6px 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-secondary); }
+.recent-list { list-style: none; margin: 0; padding: 4px; display: grid; gap: 2px; background: var(--card); border-radius: var(--r-card); box-shadow: var(--shadow-card, 0 0 0 .5px var(--separator)); }
+.recent-line { display: flex; align-items: center; gap: 4px; }
+.recent-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; text-align: left; }
+.recent-open:hover { background: var(--fill); }
+.recent-open[aria-disabled="true"] { opacity: .55; }
+.recent-open > .ico { width: 16px; height: 16px; color: var(--text-secondary); flex: none; }
+.recent-text { flex: 1; min-width: 0; display: grid; }
+.recent-name { font-size: 13px; line-height: 18px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-where { font-size: 11.5px; line-height: 15px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-when { flex: none; font-size: 11.5px; color: var(--text-tertiary); }
+.recent-x { flex: none; opacity: .6; }
+.recent-row:hover .recent-x, .recent-x:focus-visible { opacity: 1; }
+.recent-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 2px 8px 8px 34px; font-size: 12px; line-height: 16px; color: var(--amber-text); }
+.recent-missing .ico { width: 12px; height: 12px; }
+.recent-missing .acts { display: flex; gap: 6px; }
+.start-card .recent-missing .btn { height: 24px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
+.install-box { margin-top: 20px; display: grid; justify-items: center; gap: 6px; }
+.install-box:empty { display: none; }
+.install-box .btn .ico { width: 13px; height: 13px; }
+.install-line { margin: 0; font-size: 12px; line-height: 16px; color: var(--text-secondary); max-width: 400px; }
+.install-line.done { display: inline-flex; align-items: center; gap: 6px; color: var(--green-text, var(--text)); }
+.start-foot { margin-top: 28px; font-size: 11.5px; line-height: 16px; color: var(--text-tertiary); max-width: 440px; }
+.start-foot p { margin: 0 0 4px; }
+.start-foot a, .about-links a { color: var(--blue-text); }
+
+/* ---------------- the browser app's sheets (SPEC-2 §5) */
+.fine-print { margin: 10px 0 0; font-size: 11.5px; line-height: 16px; color: var(--text-secondary); }
+.sheet-tip { display: flex; align-items: flex-start; gap: 7px; margin: 12px 0 0; font-size: 12px; line-height: 17px; color: var(--text-secondary); }
+.sheet-tip .ico { width: 13px; height: 13px; flex: none; margin-top: 2px; }
+.copy-field { width: 100%; resize: vertical; font: 12px/17px var(--mono); background: var(--fill); color: var(--text); border: 0; border-radius: var(--r-field); padding: 8px 10px; }
+.copy-field:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.connect-note { margin: 4px 0 0; font-size: 12px; line-height: 17px; color: var(--text-secondary); }
+.keys-table { width: 100%; border-collapse: collapse; font-size: 12.5px; line-height: 18px; }
+.keys-table th { text-align: left; font-weight: 400; padding: 4px 12px 4px 0; }
+.keys-table td { text-align: right; white-space: nowrap; padding: 4px 0; }
+.keys-table kbd { display: inline-block; min-width: 20px; margin-left: 4px; padding: 0 6px; border-radius: 5px; background: var(--fill); font: 500 11.5px/20px var(--font); text-align: center; }
+.sheet-h.about { display: grid; justify-items: center; text-align: center; }
+.sheet-h.about .mark { margin-bottom: 8px; }
+.about-links { font-size: 12px; color: var(--text-secondary); }
+.kind-label { display: none; }
+
 .loading { height: 100%; display: grid; place-items: center; color: var(--text-secondary); }
 
 /* ================================================================ narrow windows */
@@ -647,4 +711,38 @@ kbd {
   .red-label { border: 1.5px solid var(--red); }
   .strike::after { height: 2px; }
   .pin .body { box-shadow: 0 0 0 2px #fff, 0 0 0 3px #000; }
+}
+
+/* ---------------- Windows high contrast (SPEC-2 §10): system colours, and red ink that keeps its meaning without colour */
+@media (forced-colors: active) {
+  .pin .body, .pin.look-waiting .body, .pin.look-done .body, .pin.stale .body {
+    forced-color-adjust: none; background: Highlight; color: HighlightText; box-shadow: none; outline: 2px solid CanvasText; outline-offset: 0;
+  }
+  .pin.selected .body, .pin:focus-visible .body { outline: 3px solid CanvasText; outline-offset: 2px; }
+  .pin .badge { forced-color-adjust: none; background: Canvas; color: CanvasText; outline: 1px solid CanvasText; }
+  .pin-mark::after { forced-color-adjust: none; background: Highlight; }
+  .pin-link { forced-color-adjust: none; border-color: CanvasText; }
+  .box, .box.look-waiting, .box.look-done { forced-color-adjust: none; border: 2px solid Highlight; background: transparent; }
+  .box.selected { outline: 2px solid CanvasText; outline-offset: 2px; }
+  .box .handle { forced-color-adjust: none; background: Canvas; border: 2px solid Highlight; }
+  .strike { forced-color-adjust: none; background: transparent; box-shadow: none; }
+  .strike::after, .strike.accepted::after { forced-color-adjust: none; background: CanvasText; height: 2px; }
+  .strike.current { outline: 2px solid Highlight; }
+  .caret-mark, .caret-mark.accepted { forced-color-adjust: none; background: CanvasText; width: 3px; }
+  .red-label { forced-color-adjust: none; background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+  .red-label .ins, .red-label.accepted .ins { text-decoration: underline; text-decoration-thickness: 2px; }
+  .red-label .ins.empty { text-decoration: none; color: CanvasText; }
+  .red-label .kind-label { display: inline; font-weight: 700; padding-right: 6px; margin-right: 4px; border-right: 1px solid CanvasText; }
+  .red-label .acts { border-left-color: CanvasText; }
+  .red-label .act, .red-label .act.ok, .red-label .act.no { color: ButtonText; border: 1px solid ButtonText; }
+  .red-label .ck { background: Canvas; color: CanvasText; outline: 1px solid CanvasText; }
+  .sheet, .notice, .menu, .toast, .rec-pill, .allow-card, .recent-list, .other-browser, .agent-pill, .code, .copy-field { border: 1px solid CanvasText; }
+  .notice.ready, .allow-card { border: 2px solid Highlight; }
+  .btn, .icon-btn, .val-btn, .recent-open, .tabs button { border: 1px solid ButtonText; }
+  .btn.primary { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  .tabs button[aria-selected="true"] { border: 2px solid Highlight; }
+  .drop-zone { border-color: CanvasText; }
+  .drop-zone.over { border-color: Highlight; }
+  :focus-visible { outline: 2px solid Highlight !important; outline-offset: 2px; }
+  .menu button:hover, .menu button:focus-visible { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }

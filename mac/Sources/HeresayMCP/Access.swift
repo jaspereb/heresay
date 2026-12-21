@@ -44,19 +44,31 @@ struct Review {
         return text
     }
 
-    /// agent.json, or nil when there is none. A file that isn't JSON is an error the agent must fix.
+    /// agent.json, or nil when there is none. A file that isn't UTF-8 JSON is an error the agent must fix.
     func agent() throws -> AgentDocument? {
-        let data: Data?
+        try agentBytes().map(Self.parseAgent)
+    }
+
+    /// agent.json's exact bytes, or nil when there is none.
+    func agentBytes() throws -> Data? {
         do {
-            data = try SafeFile.read(agentURL, maxBytes: ProtocolLimits.jsonBytes)
+            return try SafeFile.read(agentURL, maxBytes: ProtocolLimits.jsonBytes)
         } catch FileIOError.tooLarge {
-            throw ToolError("AGENT_FILE_BROKEN", "agent.json is larger than 5 MB. Remove what you don't need from it.")
+            throw Self.tooLarge
         } catch {
             throw ToolError("NOT_A_REVIEW", "agent.json is not a regular file. Remove it and call start again.")
         }
-        guard let data else { return nil }
+    }
+
+    static let tooLarge = ToolError("AGENT_FILE_BROKEN", "agent.json is larger than 5 MB. Remove what you don't need from it.")
+
+    /// Reads agent.json's bytes (PROTOCOL.md §5, §13.4): UTF-8, with or without a byte order mark, and JSON.
+    static func parseAgent(_ data: Data) throws -> AgentDocument {
+        guard data.count <= ProtocolLimits.jsonBytes else { throw tooLarge }
         do {
             return try AgentDocument(data: data)
+        } catch is AgentDocument.NotUTF8 {
+            throw ToolError("AGENT_FILE_BROKEN", AgentDocument.NotUTF8.message)
         } catch let e as JSONParseError {
             throw ToolError("AGENT_FILE_BROKEN",
                             "agent.json has a mistake at line \(e.line), column \(e.column): \(e.message). Fix it (or delete the file if you have nothing in it to keep), then try again.")

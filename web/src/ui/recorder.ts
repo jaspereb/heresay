@@ -4,7 +4,7 @@ import type { Host, Recording } from '../host/host.ts';
 import type { Store } from '../core/store.ts';
 import { formatDuration, h, reducedMotion } from './dom.ts';
 import { icon } from './icons.ts';
-import { COPY } from './copy.ts';
+import { BROWSER, COPY } from './copy.ts';
 import { announce } from './feedback.ts';
 
 export type RecKind = 'new' | 'retake' | 'reply';
@@ -41,7 +41,7 @@ export class Recorder {
     this.store = store;
     this.numEl = h('span.num-chip');
     this.timeEl = h('span.time', null, '0:00');
-    this.warnText = h('span', null, COPY.notHearing(null));
+    this.warnText = h('span', null, host.kind === 'browser' ? BROWSER.notHearing(null) : COPY.notHearing(null));
     const meter = h('span.meter', { 'aria-hidden': 'true' });
     for (let i = 0; i < BARS; i++) { const b = h('i'); this.bars.push(b); meter.append(b); }
     const [save, cancel, next] = COPY.saveCancelHint;
@@ -192,7 +192,12 @@ export class Recorder {
     const silent = !this.loudSeen && ms >= SILENCE_MS;
     if (silent !== this.pill.classList.contains('silent')) {
       this.pill.classList.toggle('silent', silent);
-      if (silent) { this.warnText.textContent = COPY.notHearing(this.device); announce(COPY.notHearing(this.device), true); }
+      if (silent) {
+        // The browser names no microphone unless it gives its name (SPEC-2 §4.10).
+        const text = this.host.kind === 'browser' ? BROWSER.notHearing(this.device) : COPY.notHearing(this.device);
+        this.warnText.textContent = text;
+        announce(text, true);
+      }
     }
   }
 

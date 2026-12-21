@@ -15,7 +15,7 @@ import type { AgentFile, Decision, NotesFile } from '../protocol/types.ts';
 import { indexPage, placeQuote, quoteToPage, type PageIndex } from './anchor.ts';
 import { wordDiff } from './diff.ts';
 import { newNoteId, newReplyId, newReviewId, takeId, takeOf } from './ids.ts';
-import { applyMessage, fixRequest, jsonErrorOffset, lineOf, sendMessage } from './messages.ts';
+import { applyMessage, browserApplyMessage, browserFixRequest, browserSendMessage, fixRequest, jsonErrorOffset, lineOf, sendMessage } from './messages.ts';
 import { NO_CONTEXT, nearbyText, type PageItems } from './nearby.ts';
 import { prepareRound } from './rounds.ts';
 import { indexAgent, NEEDS_YOU, noteStatus, type AgentIndex } from './status.ts';
@@ -154,6 +154,9 @@ export interface StoreState {
   /** e.g. "Delete note 4", for Edit › Undo. */
   undoLabel: string | null;
   redoLabel: string | null;
+  /** Takes cut off when the page closed, attached to their notes when this review opened again (browser app:
+   *  "Recovered a recording from last time."). */
+  recovered: number;
 }
 
 export interface StoreEvents {
@@ -246,6 +249,11 @@ export interface Store {
   redo(): boolean;
   /** Saves now if anything is waiting. */
   flush(): Promise<void>;
+  /** True while an edit isn't on disk yet: waiting for the save timer, being written, or a failed save. */
+  hasUnsaved(): boolean;
+  /** Asks the host again for the words of every recording whose transcript failed and that nobody typed over (the
+   *  browser app, once its speech pack has arrived). Returns how many it asked for. */
+  retranscribe(): number;
   /** [Try again] after a failed save. */
   retrySave(): Promise<void>;
   /** Re-reads agent.json (the store already does this on the host's agentChanged event). */
@@ -343,6 +351,9 @@ class ReviewStore implements Store {
   #events = new Map<string, Set<(d: never) => void>>();
   #unhook: (() => void)[] = [];
   #destroyed = false;
+  /** Audio ids whose words were asked for and haven't arrived, so a take is never transcribed twice at once. */
+  #asked = new Set<string>();
+  #recovered = 0;
 
   constructor(o: OpenStoreOptions) {
     this.#host = o.host;
@@ -412,7 +423,11 @@ class ReviewStore implements Store {
     const on = h.on.bind(h);
     this.#unhook.push(
       on('transcript', d => this.#onTranscript(d)),
-      on('recordingStopped', d => this.recorded(d.recording)),
+      on('recordingStopped', d => {
+        // A take this window didn't start, cut off when the page closed: the browser app hands it back at open.
+        const fresh = !this.#active.has(d.recording.audioId);
+        if (this.#recorded(d.recording) && fresh && d.reason === 'closing') { this.#recovered++; this.#changed(); }
+      }),
       on('agentChanged', () => { void this.reloadAgent(); }),
       on('folderRestored', () => { void this.#rewriteAll(); }),
     );
@@ -487,7 +502,7 @@ class ReviewStore implements Store {
       return;
     }
     const where = line === null ? message : `line ${line}: ${message}`;
-    this.#setError({ kind: 'parse', line, message, fixRequest: fixRequest(where) });
+    this.#setError({ kind: 'parse', line, message, fixRequest: this.#host.kind === 'browser' ? browserFixRequest(where) : fixRequest(where) });
   }
 
   #setError(e: AgentError | null): void {
@@ -670,6 +685,7 @@ class ReviewStore implements Store {
       canRedo: this.#undo.canRedo,
       undoLabel: this.#undo.undoLabel,
       redoLabel: this.#undo.redoLabel,
+      recovered: this.#recovered,
     };
   }
 
@@ -759,12 +775,38 @@ class ReviewStore implements Store {
   }
 
   #transcribe(audioId: string): void {
+    if (this.#asked.has(audioId)) return;
+    this.#asked.add(audioId);
     this.#host.transcribe(audioId).catch(() => {
       this.#onTranscript({ audioId, text: null, engine: '', locale: '', error: 'failed' });
     });
   }
 
+  retranscribe(): number {
+    if (this.#readOnly) return 0;
+    let n = 0;
+    for (const note of this.#notes.notes) {
+      if (note.deleted) continue;
+      const t = note.transcript;
+      if (note.audio && !note.audio.silent && t.state === 'failed' && !t.edited && !t.text.trim()) {
+        this.#update(note.id, m => { m.transcript = { ...m.transcript, state: 'pending' }; });
+        this.#transcribe(note.audio.id);
+        n++;
+      }
+      for (const r of note.replies) {
+        if (r.audio && r.state === 'failed' && !r.text.trim()) {
+          this.#update(note.id, m => { const rr = m.replies.find(x => x.id === r.id); if (rr) rr.state = 'pending'; });
+          this.#transcribe(r.audio);
+          n++;
+        }
+      }
+    }
+    if (n) this.#dirtyNow();
+    return n;
+  }
+
   #onTranscript(d: { audioId: string; text: string | null; engine: string; locale: string; error?: string }): void {
+    this.#asked.delete(d.audioId);
     const text = d.text === null ? null : cleanText(d.text.trim());
     for (const n of this.#notes.notes) {
       if (n.audio?.id === d.audioId) {
@@ -890,7 +932,12 @@ class ReviewStore implements Store {
   }
 
   recorded(rec: Recording): void {
-    if (this.#readOnly) return;
+    this.#recorded(rec);
+  }
+
+  /** recorded(); true when the take was attached to a note or a reply. */
+  #recorded(rec: Recording): boolean {
+    if (this.#readOnly) return false;
     let a = this.#active.get(rec.audioId);
     if (!a) {
       // After a reload, or a second call: find the note or reply by its audio id.
@@ -898,17 +945,17 @@ class ReviewStore implements Store {
         if (n.audio?.id === rec.audioId && n.audio.durationMs === 0 && n.transcript.state === 'pending') a = { kind: 'first', noteId: n.id };
         else if (n.replies.some(r => r.audio === rec.audioId && r.state === 'pending' && r.text === '')) a = { kind: 'reply', noteId: n.id };
       }
-      if (!a) return;
+      if (!a) return false;
     }
     this.#active.delete(rec.audioId);
     const audio = { id: rec.audioId, durationMs: Math.max(0, Math.round(rec.durationMs)), silent: !!rec.silent };
     const n0 = this.#notes.notes.find(n => n.id === a.noteId);
-    if (!n0) { this.#changed(); return; }
+    if (!n0) { this.#changed(); return false; }
     if (a.kind === 'reply') {
-      if (audio.silent) { this.#dropReply(n0.id, rec.audioId); return; }
+      if (audio.silent) { this.#dropReply(n0.id, rec.audioId); return true; }
       this.#dirtyNow();
       this.#transcribe(rec.audioId);
-      return;
+      return true;
     }
     const transcript = audio.silent
       ? { text: '', state: 'done' as const, edited: false, engine: null, locale: null }
@@ -927,6 +974,7 @@ class ReviewStore implements Store {
     }
     this.#dirtyNow();
     if (!audio.silent) this.#transcribe(rec.audioId);
+    return true;
   }
 
   recordingCancelled(audioId: string): void {
@@ -1083,6 +1131,10 @@ class ReviewStore implements Store {
     if (this.#save.state === 'failed') throw new Error(this.#save.message);
   }
 
+  hasUnsaved(): boolean {
+    return !this.#readOnly && (this.#dirty || this.#saving !== null || this.#save.state !== 'saved');
+  }
+
   async retrySave(): Promise<void> {
     this.#dirty = true;
     await this.flush();
@@ -1128,6 +1180,10 @@ class ReviewStore implements Store {
 
   message(kind: 'answer' | 'apply'): string {
     const { pdfPath, folderPath } = this.#session;
+    if (this.#host.kind === 'browser') {
+      const p = { pdfPath, folderPath, reviewId: this.#notes.review.id };
+      return kind === 'answer' ? browserSendMessage(p) : browserApplyMessage(p);
+    }
     return kind === 'answer' ? sendMessage(pdfPath, folderPath) : applyMessage(pdfPath, folderPath);
   }
 

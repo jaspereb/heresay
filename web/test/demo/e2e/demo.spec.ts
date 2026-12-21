@@ -75,7 +75,7 @@ test('the 60-second demo script runs end to end', async ({ page, baseURL }) => {
 
   // 0–10 s: the sample with three unsent notes, the strip and the hint.
   await expect(page.getByText('Demo · The agent is a script, not AI · Nothing you do leaves this tab')).toBeVisible();
-  await expect(page.getByTestId('hint')).toHaveText('Click the page to add your own note. Here you type; in the Mac app you speak.');
+  await expect(page.getByTestId('hint')).toHaveText('Click the page to add your own note. Here you type; in the app you speak.');
   await expect(page.getByRole('listitem')).toHaveCount(3);
   await expect(page.getByTestId('send')).toContainText('Send 3 notes to demo agent');
 
@@ -124,6 +124,7 @@ test('the 60-second demo script runs end to end', async ({ page, baseURL }) => {
   const end = page.getByRole('region', { name: 'That’s the whole loop.' });
   await expect(end).toBeVisible({ timeout: 5_000 });
   await expect(end.getByRole('link', { name: 'Download for Mac' })).toHaveAttribute('href', DOWNLOAD);
+  await expect(end.getByRole('link', { name: 'Open in Edge or Chrome' })).toHaveAttribute('href', '../app/');
   await expect(end.getByRole('link', { name: 'Connect your agent' })).toHaveAttribute('href', '../install/#connect');
   expect(Date.now() - started).toBeLessThan(60_000);
 

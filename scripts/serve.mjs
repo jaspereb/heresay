@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// A small static server for dist/site (the demo and the site), for local use and Playwright.
+// A small static server for dist/site (the site, the demo and the browser app at /app/), for local use and Playwright.
+//   node scripts/serve.mjs              dist/site
+//   node scripts/serve.mjs --test-app   dist/test-app (the browser app's test build, at /app/; never part of the site)
+// Everything is also served under /heresay/, as GitHub Pages does, so the app's service worker has the same scope.
 // Listens on 127.0.0.1 only. PORT sets the port (default 4173); SERVE_DIR another folder to serve (relative to the
 // repo, or absolute). No directory listings, no paths outside the root.
 import { createServer } from 'node:http';
@@ -7,13 +10,15 @@ import { createReadStream, statSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', process.env.SERVE_DIR ?? 'dist/site');
+const testApp = process.argv.includes('--test-app');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', process.env.SERVE_DIR ?? (testApp ? 'dist/test-app' : 'dist/site'));
 const port = Number(process.env.PORT ?? 4173);
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml',
-  '.png': 'image/png', '.ico': 'image/x-icon', '.pdf': 'application/pdf', '.m4a': 'audio/mp4', '.txt': 'text/plain; charset=utf-8',
+  '.png': 'image/png', '.ico': 'image/x-icon', '.pdf': 'application/pdf', '.m4a': 'audio/mp4', '.webm': 'audio/webm',
+  '.jpg': 'image/jpeg', '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json', '.mcpb': 'application/zip',
 };
 

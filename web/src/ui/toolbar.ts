@@ -1,13 +1,17 @@
 // The toolbar (SPEC §4.1): file name with the round line under it, zoom, page, the agent pill and the sidebar toggle.
+// The browser app adds a ⋯ menu for what lives in the Mac's menu bar (SPEC-2 §5.6).
 import { h } from './dom.ts';
 import { icon, markIcon } from './icons.ts';
-import { COPY } from './copy.ts';
+import { BROWSER, COPY } from './copy.ts';
+import { keys } from './keys.ts';
 
 export interface ToolbarActions {
   zoomIn(): void; zoomOut(): void; zoomReset(): void;
   prevPage(): void; nextPage(): void;
   agent(): void;
   toggleSidebar(): void;
+  /** The browser app's ⋯ menu, opened under its button. */
+  more?(anchor: HTMLElement): void;
 }
 
 export class Toolbar {
@@ -28,18 +32,25 @@ export class Toolbar {
     this.pageVal = h('span.val');
     this.pillLabel = h('span.label');
     this.pill = h('button.agent-pill', { type: 'button', onclick: act.agent, 'data-testid': 'agent-pill' }, h('span.dot', { 'aria-hidden': 'true' }), this.pillLabel);
-    this.sideBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Hide notes sidebar', title: 'Toggle sidebar (⌃⌘S)', 'aria-pressed': 'true', onclick: act.toggleSidebar }, icon('sidebar'));
+    this.sideBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Hide notes sidebar', title: keys.sidebar ? `Toggle sidebar (${keys.sidebar})` : 'Toggle sidebar', 'aria-pressed': 'true', onclick: act.toggleSidebar }, icon('sidebar'));
     this.center = h('div.tb-center', null,
       h('div.capsule.zoom', { role: 'group', 'aria-label': 'Zoom' },
-        h('button.icon-btn', { type: 'button', 'aria-label': 'Zoom out', title: 'Zoom out (⌘−)', onclick: act.zoomOut }, icon('minus')),
-        h('button.val-btn', { type: 'button', 'aria-label': 'Actual size', title: 'Actual size (⌘0)', onclick: act.zoomReset }, this.zoomVal),
-        h('button.icon-btn', { type: 'button', 'aria-label': 'Zoom in', title: 'Zoom in (⌘+)', onclick: act.zoomIn }, icon('plus'))),
+        h('button.icon-btn', { type: 'button', 'aria-label': 'Zoom out', title: `Zoom out (${keys.zoomOut})`, onclick: act.zoomOut }, icon('minus')),
+        h('button.val-btn', { type: 'button', 'aria-label': 'Actual size', title: `Actual size (${keys.zoomReset})`, onclick: act.zoomReset }, this.zoomVal),
+        h('button.icon-btn', { type: 'button', 'aria-label': 'Zoom in', title: `Zoom in (${keys.zoomIn})`, onclick: act.zoomIn }, icon('plus'))),
       h('div.capsule', { role: 'group', 'aria-label': 'Page' },
         h('button.icon-btn', { type: 'button', 'aria-label': 'Previous page', onclick: act.prevPage }, icon('chevronLeft')),
         this.pageVal,
         h('button.icon-btn', { type: 'button', 'aria-label': 'Next page', onclick: act.nextPage }, icon('chevronRight'))));
     const title = h('div.doc-title', null, opts.mac ? null : markIcon(22), h('div.names', null, this.name, this.sub));
-    this.el = h('header.toolbar', { role: 'toolbar', 'aria-label': 'Document' }, title, this.center, h('div.tb-right', null, this.pill, this.sideBtn));
+    const right = h('div.tb-right', null, this.pill, this.sideBtn);
+    if (act.more) {
+      const more = act.more;
+      const btn = h('button.icon-btn.more-btn', { type: 'button', 'aria-label': BROWSER.more, title: BROWSER.more, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-testid': 'more' }, icon('more'));
+      btn.addEventListener('click', () => more(btn));
+      right.append(btn);
+    }
+    this.el = h('header.toolbar', { role: 'toolbar', 'aria-label': 'Document' }, title, this.center, right);
   }
 
   setTitle(name: string, sub: string, error = false): void {

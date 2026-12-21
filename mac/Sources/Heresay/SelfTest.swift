@@ -57,6 +57,9 @@ final class SelfTest {
             return
         }
         check("opens the PDF", true, session.folder.folderURL.lastPathComponent)
+        // Recordings the review came with, from either app: AAC from a Mac or a browser, Opus (WebM) from a browser.
+        let existing = ((try? fm.contentsOfDirectory(atPath: session.folder.folderURL.appendingPathComponent("audio").path)) ?? [])
+            .filter { $0.hasSuffix(".m4a") || $0.hasSuffix(".webm") }.sorted()
         var loaded = false
         for _ in 0..<200 {
             loaded = (try? await w.webView.callAsyncJavaScript(
@@ -96,6 +99,8 @@ final class SelfTest {
         check("bad requests are refused", refused == ["E_INVALID", "E_INVALID", "E_UNKNOWN", "E_INVALID", "E_INVALID", "E_NO_AUDIO"],
               refused.joined(separator: " "))
         check("unlisted UI files are 404", r["unlistedStatus"] as? Int == 404 && r["traversalOK"] as? Bool == true)
+        check("a check.json left by the browser app is gone", !fm.fileExists(atPath: session.folder.folderURL.appendingPathComponent(ReviewFolder.checkFile).path))
+        try await playRecordings(already: existing, in: w)
 
         let startMs = r["startMs"] as? Double ?? -1
         check("rec.start answers quickly", startMs >= 0 && startMs < 1000, "\(Int(startMs)) ms")
@@ -121,9 +126,10 @@ final class SelfTest {
             check("the transcript has the expected words", missing.isEmpty, missing.isEmpty ? "" : "missing: \(missing.joined(separator: " "))")
         }
         check("file.write saves notes.json", r["written"] as? Bool == true, r["writeError"] as? String ?? "")
-        check("/audio/<id>.m4a plays back", r["audioStatus"] as? Int == 200 && r["audioType"] as? String == "audio/mp4"
+        check("/audio/<id> serves the take", r["audioStatus"] as? Int == 200 && r["audioType"] as? String == "audio/mp4"
               && (r["audioBytes"] as? Int ?? 0) > 500, "\(r["audioBytes"] ?? 0) bytes")
         check("byte ranges work", r["rangeStatus"] as? Int == 206 && r["rangeBytes"] as? Int == 10)
+        check("/audio/<id>.m4a still works", r["aliasStatus"] as? Int == 200 && r["aliasBytes"] as? Int == r["audioBytes"] as? Int)
         check("rec.cancel throws the take away", r["cancelled"] as? Bool == true)
 
         // 4. The files on disk.
@@ -207,6 +213,81 @@ final class SelfTest {
               && !fm.fileExists(atPath: folder.appendingPathComponent("audio/\(closeId).caf").path), "\(kept) ms")
     }
 
+    /// Each recording the review came with plays in the page as the UI plays it: served with its own type, opened by
+    /// an <audio> element (its length known and enough loaded to play through) and decoded by Web Audio. Browser-made
+    /// recordings (Opus .webm, Chrome's fragmented-MP4 AAC) are what this proves (ARCH-2 §10.7).
+    private func playRecordings(already files: [String], in w: WebWindowController) async throws {
+        guard !files.isEmpty else { return }
+        let ids = files.map { ($0 as NSString).deletingPathExtension }
+        let raw = try await w.webView.callAsyncJavaScript(Self.playScript, arguments: ["ids": ids], in: nil, contentWorld: .page)
+        let results = raw as? [String: Any] ?? [:]
+        for (file, id) in zip(files, ids) {
+            let r = results[id] as? [String: Any] ?? [:]
+            let type = r["type"] as? String ?? "?"
+            let duration = r["duration"] as? Double ?? 0, decoded = r["decoded"] as? Double ?? 0
+            let played = r["played"] as? Double
+            let webm = file.hasSuffix(".webm")
+            // A browser's WebM has no length in its header (the media element says NaN); the UI never asks for it.
+            let ok = r["status"] as? Int == 200 && type == (webm ? "audio/webm" : "audio/mp4")
+                && r["canPlay"] as? Bool == true && decoded > 0.2 && (played ?? 1) > 0
+                && (webm || abs(decoded - duration) < 0.5)
+            let length = duration.isFinite ? String(format: "%.2f s", duration) : "length not in the file"
+            let detail = "\(type), \(length), decoded \(String(format: "%.2f", decoded)) s, "
+                + (played.map { "played to \(String(format: "%.2f", $0)) s" } ?? "play() \(r["playError"] ?? "not tried")")
+                + ((r["error"] as? String).map { ", \($0)" } ?? "")
+            check("the recording \(file) plays", ok, detail)
+            if webm {
+                // Apple's speech can't read WebM, so asking for its words fails cleanly and the UI asks the user to type.
+                check("transcribing \(file) reports failed", r["transcriptError"] as? String == "failed",
+                      "\(r["transcriptError"] ?? "no transcript event")")
+            }
+        }
+    }
+
+    static let playScript = """
+    const out = {};
+    for (const id of ids) {
+      const r = {};
+      try {
+        const res = await fetch('heresay://local/audio/' + id);
+        r.status = res.status;
+        r.type = res.headers.get('Content-Type');
+        const bytes = await res.arrayBuffer();
+        const ctx = new AudioContext();
+        r.decoded = (await ctx.decodeAudioData(bytes)).duration;
+        await ctx.close();
+        const a = new Audio();
+        a.muted = true;
+        a.preload = 'auto';
+        await new Promise((resolve) => {
+          const t = setTimeout(() => { r.error = 'timed out at readyState ' + a.readyState; resolve(); }, 10000);
+          a.onerror = () => { clearTimeout(t); r.error = 'media error ' + (a.error && a.error.code); resolve(); };
+          a.oncanplaythrough = () => { clearTimeout(t); r.canPlay = true; resolve(); };
+          a.src = 'heresay://local/audio/' + id;
+        });
+        r.duration = a.duration;
+        if (r.canPlay) {
+          try { await a.play(); await new Promise(s => setTimeout(s, 500)); r.played = a.currentTime; a.pause(); }
+          catch (e) { r.playError = String(e && e.name || e); }
+        }
+        a.removeAttribute('src');
+        a.load();
+        if (r.type === 'audio/webm') {
+          await window.webkit.messageHandlers.heresay.postMessage({ v: 1, cmd: 'speech.transcribe', args: { audioId: id } });
+          for (let i = 0; i < 100; i++) {
+            const t = (window.__selftest?.events ?? []).find(e => e[0] === 'transcript' && e[1].audioId === id);
+            if (t) { r.transcriptError = t[1].error ?? 'none'; break; }
+            await new Promise(s => setTimeout(s, 50));
+          }
+        }
+      } catch (e) {
+        r.error = String(e && e.message || e);
+      }
+      out[id] = r;
+    }
+    return out;
+    """
+
     /// Copies a PDF and its notes folder (if any) into a new temporary folder, for test runs that must not change
     /// the originals. Returns the copy's PDF.
     nonisolated static func privateCopy(of pdf: URL) throws -> URL {
@@ -278,11 +359,14 @@ final class SelfTest {
       try { await call('file.write', { name: 'notes', json: JSON.stringify(notes) }); out.written = true; }
       catch (e) { out.written = false; out.writeError = String(e.message ?? e); }
 
-      const audio = await fetch('heresay://local/audio/' + audioId + '.m4a');
+      const audio = await fetch('heresay://local/audio/' + audioId);
       out.audioStatus = audio.status;
       out.audioType = audio.headers.get('Content-Type');
       out.audioBytes = (await audio.arrayBuffer()).byteLength;
-      const part = await fetch('heresay://local/audio/' + audioId + '.m4a', { headers: { Range: 'bytes=0-9' } });
+      const alias = await fetch('heresay://local/audio/' + audioId + '.m4a');
+      out.aliasStatus = alias.status;
+      out.aliasBytes = (await alias.arrayBuffer()).byteLength;
+      const part = await fetch('heresay://local/audio/' + audioId, { headers: { Range: 'bytes=0-9' } });
       out.rangeStatus = part.status;
       out.rangeBytes = (await part.arrayBuffer()).byteLength;
 

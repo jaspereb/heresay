@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "round": 2,
+  "agent": {
+    "name": "Claude Code",
+    "source": "v1.html",
+    "build": "npm run pdf"
+  },
+  "finished": {
+    "send": 4,
+    "summary": "One change and one question."
+  },
+  "changes": [
+    {
+      "id": "r2-c1",
+      "note": 4,
+      "rev": 1,
+      "page": 2,
+      "describe": "Add a row \"Public liability insurance | 600.00\" above Total, and raise the total to 15,330.00.",
+      "area": {
+        "x": 0.08,
+        "y": 0.13822120228168944,
+        "w": 0.84,
+        "h": 0.16095067869423463
+      },
+      "why": "You asked for an insurance row."
+    }
+  ],
+  "messages": [
+    {
+      "id": "r2-m1",
+      "note": 5,
+      "rev": 1,
+      "kind": "question",
+      "text": "Which hours should it say? The source file doesn’t give any."
+    }
+  ]
+}

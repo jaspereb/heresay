@@ -5,6 +5,8 @@ import { startApp } from './main.ts';
 import { createDemoHost } from './host/demo.ts';
 
 const DOWNLOAD = 'https://github.com/jaspereb/heresay/releases/latest/download/Heresay.dmg';
+/** The browser app sits beside the demo on the site (dist/site/app/), so a relative link works wherever it's served. */
+const APP = '../app/';
 
 type Attrs = Record<string, string>;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -36,7 +38,7 @@ body.demo > #app { flex: 1 1 auto; min-height: 0; height: auto; }
 .demo-end.shown { opacity: 1; transform: none; }
 .demo-end h2 { font-size: 17px; line-height: 22px; font-weight: 600; margin: 0 28px 6px 0; }
 .demo-end p { margin: 0 0 14px; color: var(--text-secondary, #6E6E73); }
-.demo-end .row { display: flex; gap: 8px; }
+.demo-end .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .demo-end .row a { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 14px;
   border-radius: 8px; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .demo-end .primary { background: var(--blue, #0B63CE); color: #FFFFFF; }
@@ -76,9 +78,10 @@ function endCard(): void {
   const card = el('section', { class: 'demo-end', 'aria-labelledby': 'demo-end-title' },
     close,
     el('h2', { id: 'demo-end-title' }, 'That’s the whole loop.'),
-    el('p', {}, 'In the Mac app you speak your notes, and your own agent replies: Claude, Codex or any agent that reads files.'),
+    el('p', {}, 'In the app you speak your notes, and your own agent replies: Claude, Codex or any agent that reads files.'),
     el('div', { class: 'row' },
       el('a', { class: 'primary', href: DOWNLOAD }, 'Download for Mac'),
+      el('a', { class: 'primary', href: APP }, 'Open in Edge or Chrome'),
       el('a', { class: 'secondary', href: '../install/#connect' }, 'Connect your agent')));
   close.addEventListener('click', () => card.remove());
   // Let the Check list land first.

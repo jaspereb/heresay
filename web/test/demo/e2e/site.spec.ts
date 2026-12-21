@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 const PAGES = [
   { path: '/', h1: 'Point here. Say what to change.' },
   { path: '/install/', h1: 'Opening Heresay the first time' },
+  { path: '/windows/', h1: 'Heresay on Windows and Linux' },
   { path: '/licenses/', h1: 'Licences' },
 ];
 const DOWNLOAD = 'https://github.com/jaspereb/heresay/releases/latest/download/Heresay.dmg';

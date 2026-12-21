@@ -259,10 +259,71 @@ func expectError(_ code: ReviewError.Code, _ body: () throws -> Void, sourceLoca
         #expect(try rf.audioURL(id: "u-r3ply58a", ext: "caf").lastPathComponent == "u-r3ply58a.caf")
         expectError(.invalid) { _ = try rf.audioURL(id: "../../x") }
         expectError(.invalid) { _ = try rf.audioURL(id: "n-d4te1c2m-1", ext: "sh") }
-        #expect(try rf.audioData(id: "n-d4te1c2m-1")?.isEmpty == false)
+        #expect(try rf.audioData(id: "n-d4te1c2m-1")?.data.isEmpty == false)
+        #expect(try rf.audioData(id: "n-d4te1c2m-1")?.contentType == "audio/mp4")
         #expect(try rf.audioData(id: "n-d4te1c2m-9") == nil)
         try Data().write(to: s.folder.appendingPathComponent("audio/n-d4te1c2m-3.caf"))
         #expect(rf.leftoverRecordings() == ["n-d4te1c2m-3"])
+    }
+
+    /// 2.0: a browser saves its recording as .webm when it can't record AAC (PROTOCOL.md §1). /audio/<id> serves it,
+    /// and the .m4a wins when both exist.
+    @Test func browserRecordingsAreServed() throws {
+        let s = try Sandbox(withReview: true)
+        let rf = try s.open()
+        #expect(try rf.audioURL(id: "n-d4te1c2m-2", ext: "webm").lastPathComponent == "n-d4te1c2m-2.webm")
+        let webm = Data([0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3])
+        try webm.write(to: s.folder.appendingPathComponent("audio/n-d4te1c2m-2.webm"))
+        let served = try rf.audioData(id: "n-d4te1c2m-2")
+        #expect(served?.data == webm && served?.contentType == "audio/webm")
+        #expect(rf.savedAudioExtension(id: "n-d4te1c2m-2") == "webm")
+        #expect(rf.savedAudioExtension(id: "n-d4te1c2m-1") == "m4a")
+        #expect(rf.savedAudioExtension(id: "n-d4te1c2m-9") == nil)
+        #expect(rf.savedAudioExtension(id: "../x") == nil)
+        try Data("m4a".utf8).write(to: s.folder.appendingPathComponent("audio/n-d4te1c2m-2.m4a"))
+        #expect(try rf.audioData(id: "n-d4te1c2m-2")?.contentType == "audio/mp4")
+        #expect(rf.leftoverRecordings().isEmpty)
+    }
+
+    /// Opening a review the browser app worked on: the Mac writes its own AGENT-INSTRUCTIONS.md again, and removes the
+    /// browser's check.json (nothing on the Mac keeps it up to date). A read-only open changes neither.
+    @Test func openingABrowserReviewTidiesItsFiles() throws {
+        let s = try Sandbox(withReview: true)
+        let instructions = s.folder.appendingPathComponent("AGENT-INSTRUCTIONS.md")
+        let check = s.folder.appendingPathComponent("check.json")
+        try Data("Before you finish, check your work: open the review in the Heresay tab…".utf8).write(to: instructions)
+        try Data(#"{"format": 1, "ok": true, "lines": []}"#.utf8).write(to: check)
+        _ = try s.open()
+        #expect(try String(contentsOf: instructions, encoding: .utf8).hasPrefix("Notes on riverbend.pdf: run "))
+        #expect(SafeFile.kind(check) == .missing)
+
+        // A folder named check.json is not the browser's file: it stays.
+        try FileManager.default.createDirectory(at: check, withIntermediateDirectories: false)
+        _ = try s.open()
+        #expect(SafeFile.kind(check) == .folder)
+    }
+
+    /// agent.json follows PROTOCOL.md §13.4 on the Mac too: a UTF-8 BOM is dropped, and a file in another encoding is
+    /// refused with the sentence that says how to fix it.
+    @Test func agentFileEncoding() throws {
+        let s = try Sandbox(withReview: true)
+        let rf = try s.open()
+        let agent = s.folder.appendingPathComponent("agent.json")
+        let json = #"{"format": 1, "round": 1, "changes": [], "messages": []}"#
+        try (Data([0xEF, 0xBB, 0xBF]) + Data(json.utf8)).write(to: agent)
+        #expect(try rf.read(.agent) == json)
+        var utf16 = Data([0xFF, 0xFE])
+        utf16.append(json.data(using: .utf16LittleEndian)!)
+        try utf16.write(to: agent)
+        do {
+            _ = try rf.read(.agent)
+            Issue.record("a UTF-16 agent.json was read")
+        } catch let e as ReviewError {
+            #expect(e.code == .invalid)
+            #expect(e.bridgeMessage.contains(AgentDocument.NotUTF8.message))
+        }
+        try Data([0x7B, 0x22, 0x91, 0x22, 0x7D]).write(to: agent) // Windows-1252 curly quote
+        expectError(.invalid) { _ = try rf.read(.agent) }
     }
 }
 

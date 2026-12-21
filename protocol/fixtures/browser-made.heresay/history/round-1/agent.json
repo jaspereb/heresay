@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "round": 1,
+  "agent": {
+    "name": "Claude Code",
+    "source": "v1.html",
+    "build": "npm run pdf"
+  },
+  "finished": {
+    "send": 3,
+    "summary": "Applied 3 changes and rebuilt the PDF."
+  },
+  "changes": [
+    {
+      "id": "r1-c1",
+      "note": 1,
+      "rev": 1,
+      "page": 1,
+      "quote": "Construction starts on 12 March 2027",
+      "replacement": "Construction starts on 14 March 2027",
+      "why": "You said building starts on 14 March. The timeline on page 2 says 14 March too."
+    },
+    {
+      "id": "r1-c2",
+      "note": 3,
+      "rev": 1,
+      "page": 1,
+      "quote": "eat 40 percent more fresh vegetables.",
+      "replacement": "eat 40 percent more fresh vegetables (Millbrook County Health Survey, 2024).",
+      "why": "The source file names this survey in a comment, but the citation never made it into the PDF."
+    },
+    {
+      "id": "r1-c3",
+      "note": 2,
+      "rev": 2,
+      "page": 1,
+      "quote": "Our 85 volunteers",
+      "replacement": "Our 58 volunteers",
+      "why": "You said 58 is right. Page 2 already says 58."
+    }
+  ],
+  "messages": [
+    {
+      "id": "r1-m1",
+      "note": 2,
+      "rev": 1,
+      "kind": "question",
+      "text": "Page 1 says 85 volunteers, but page 2 says 58 active volunteers. Which number is right?"
+    }
+  ],
+  "applied": {
+    "r1-c1": {
+      "ok": true
+    },
+    "r1-c2": {
+      "ok": true
+    },
+    "r1-c3": {
+      "ok": true
+    }
+  }
+}

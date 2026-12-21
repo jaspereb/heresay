@@ -50,7 +50,7 @@ jobs:
       - name: Build the web UI
         run: make web
 
-      - name: Swift tests
+      - name: Swift tests (with the check and validate vectors, the browser-made fixture and the WebM route)
         run: cd mac && swift test
 
       - name: Build Heresay.app
@@ -76,6 +76,17 @@ jobs:
       - name: Self-test (opens a copy of the fixture, records with a fake mic, transcribes, saves)
         run: dist/Heresay.app/Contents/MacOS/Heresay --selftest protocol/fixtures/riverbend.pdf --fake-mic protocol/fixtures/riverbend.heresay/audio/n-d4te1c2m-1.m4a --timeout 300
 
+      # A review made by the browser app (ARCH-2 §7.3): it opens, its recordings (AAC and WebM) play, check passes.
+      - name: A review made in the browser (check, self-test, snapshot)
+        run: |
+          F=protocol/fixtures/browser-made.heresay
+          if [ ! -d "$F" ]; then echo "::warning::$F is missing, so the browser-made review wasn't tested"; exit 0; fi
+          cp -R protocol/fixtures "$RUNNER_TEMP/browser-made"
+          PDF=$(node -p 'const p = require("path"), d = process.argv[1]; p.resolve(d, require(p.join(d, "notes.json")).review.pdf)' "$RUNNER_TEMP/browser-made/browser-made.heresay")
+          dist/Heresay.app/Contents/MacOS/heresay-mcp check "$RUNNER_TEMP/browser-made/browser-made.heresay"
+          dist/Heresay.app/Contents/MacOS/Heresay --selftest "$PDF" --fake-mic protocol/fixtures/riverbend.heresay/audio/n-d4te1c2m-1.m4a --timeout 300
+          dist/Heresay.app/Contents/MacOS/Heresay --open "$PDF" --snapshot "$RUNNER_TEMP/browser-made.png" --timeout 60
+
       - name: Disk image, zip and sums (as a release makes them)
         run: scripts/make-dmg.sh
 
@@ -97,7 +108,9 @@ jobs:
         if: always()
         with:
           name: snapshot-macos-26
-          path: ${{ runner.temp }}/heresay.png
+          path: |
+            ${{ runner.temp }}/heresay.png
+            ${{ runner.temp }}/browser-made.png
           if-no-files-found: ignore
           retention-days: 7
 
@@ -161,10 +174,24 @@ jobs:
       - name: Self-test (opens a copy of the fixture, records with a fake mic, transcribes, saves)
         run: '"$RUNNER_TEMP/app/Heresay.app/Contents/MacOS/Heresay" --selftest protocol/fixtures/riverbend.pdf --fake-mic protocol/fixtures/riverbend.heresay/audio/n-d4te1c2m-1.m4a --timeout 300'
 
+      # The oldest macOS plays the browser's recordings too (WebKit on macOS 15).
+      - name: A review made in the browser (check, self-test, snapshot)
+        run: |
+          F=protocol/fixtures/browser-made.heresay
+          if [ ! -d "$F" ]; then echo "::warning::$F is missing, so the browser-made review wasn't tested"; exit 0; fi
+          APP="$RUNNER_TEMP/app/Heresay.app/Contents/MacOS"
+          cp -R protocol/fixtures "$RUNNER_TEMP/browser-made"
+          PDF=$(node -p 'const p = require("path"), d = process.argv[1]; p.resolve(d, require(p.join(d, "notes.json")).review.pdf)' "$RUNNER_TEMP/browser-made/browser-made.heresay")
+          "$APP/heresay-mcp" check "$RUNNER_TEMP/browser-made/browser-made.heresay"
+          "$APP/Heresay" --selftest "$PDF" --fake-mic protocol/fixtures/riverbend.heresay/audio/n-d4te1c2m-1.m4a --timeout 300
+          "$APP/Heresay" --open "$PDF" --snapshot "$RUNNER_TEMP/browser-made.png" --timeout 60
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: snapshot-macos-15
-          path: ${{ runner.temp }}/heresay.png
+          path: |
+            ${{ runner.temp }}/heresay.png
+            ${{ runner.temp }}/browser-made.png
           if-no-files-found: ignore
           retention-days: 7

@@ -1,25 +1,40 @@
 // The review window: wires the host, W1's store and PDF view, and the UI parts together; owns selection, keys,
 // recording, the two hand-offs, rounds, notices and toasts.
-import type { Hello, Host, Session } from '../host/host.ts';
+import type { Hello, Host, Opening, Session } from '../host/host.ts';
 import { openStore, type NoteView, type Store, type StoreState } from '../core/store.ts';
 import { LARGE_PDF_BYTES, loadPdf, mountPdfView, type PdfDoc, type PdfView } from '../pdf/viewer.ts';
 import type { Box, Point, Verdict } from '../protocol/types.ts';
 import { ago, h, isTyping, plural } from './dom.ts';
 import { icon } from './icons.ts';
 import {
-  agentDisplayName, COPY, makeVersionLabel, noteDeleted, noteRemoved, pasteInstruction, repliedToast, startRoundLabel,
+  agentDisplayName, BROWSER, COPY, makeVersionLabel, noteDeleted, noteRemoved, pasteInstruction, repliedToast, startRoundLabel,
   stillTranscribingBeforeVersion, subtitle, undecidedWarning, versionLine, waitingForVersion, waitingLine,
 } from './copy.ts';
 import { announce, Notices, prefs, Toasts, type NoticeSpec } from './feedback.ts';
-import { ask, openSheet, sheetOpen, type MenuItem } from './overlay.ts';
+import { ask, openMenu, openSheet, sheetOpen, type MenuItem } from './overlay.ts';
 import { Canvas } from './canvas.ts';
 import { Sidebar, type SidebarCtx } from './sidebar.ts';
 import { Toolbar } from './toolbar.ts';
 import { Recorder, type RecordError } from './recorder.ts';
-import { AGENT_NAMES, openConnect, type AgentTab } from './connect.ts';
+import { AGENT_NAMES, openConnect, validTab, type AgentTab } from './connect.ts';
+import { keys } from './keys.ts';
+import { aboutSheet, shortcutsSheet, whereSheet } from './browser-sheets.ts';
 import { changeLabel, noteLabel, reviewItems, sameItem, stepItem, type ReviewItem } from './model.ts';
 
 const NUDGE_MS = 60_000;
+
+/** What the browser app gives a review window (SPEC-2 §4.4, §4.20). */
+export interface ReviewOptions {
+  /** A PDF dropped on the window: open it here instead. */
+  openOther?: (o: Opening) => void;
+  /** A new version of Heresay is already waiting. */
+  update?: boolean;
+}
+
+/** The PDF's bytes from the host when it gives them (the browser app), else its URL. */
+async function pdfSource(host: Host, which: 'current' | 'incoming'): Promise<{ url: string } | { data: Uint8Array }> {
+  return host.pdfData ? { data: await host.pdfData(which) } : { url: host.pdfUrl(which) };
+}
 
 /** Every change and message the agent has written this round, by id. */
 function agentItems(s: StoreState): Map<string, 'change' | 'question' | 'answer' | 'decline'> {
@@ -71,22 +86,34 @@ export class ReviewApp {
   private viewOffs: (() => void)[] = [];
   private renderQueued = false;
   private seen = new Map<string, 'change' | 'question' | 'answer' | 'decline'>();
+  private opts: ReviewOptions;
+  private readonly browser: boolean;
+  /** Browser app: a new version of Heresay is waiting (shown while no recording runs). */
+  private updateWaiting = false;
+  /** Browser app: the speech status seen last, to say "Speech is ready." once it changes to ready. */
+  private lastSpeech: Hello['speech'];
+  private noWords = false;
+  private audioUrl: string | null = null;
 
-  static async open(host: Host, hello: Hello, session: Session, root: HTMLElement): Promise<ReviewApp> {
-    const doc = await loadPdf({ url: host.pdfUrl('current') });
+  static async open(host: Host, hello: Hello, session: Session, root: HTMLElement, opts: ReviewOptions = {}): Promise<ReviewApp> {
+    const doc = await loadPdf(await pdfSource(host, 'current'));
     const store = await openStore({ host, session, doc });
-    return new ReviewApp(host, hello, session, store, doc, root);
+    return new ReviewApp(host, hello, session, store, doc, root, opts);
   }
 
-  private constructor(host: Host, hello: Hello, session: Session, store: Store, doc: PdfDoc, root: HTMLElement) {
+  private constructor(host: Host, hello: Hello, session: Session, store: Store, doc: PdfDoc, root: HTMLElement, opts: ReviewOptions) {
     this.host = host;
+    this.opts = opts;
+    this.browser = host.kind === 'browser';
+    this.updateWaiting = !!opts.update;
+    this.lastSpeech = hello.speech;
     this.hello = hello;
     this.session = session;
     this.store = store;
     this.doc = doc;
     this.incomingSha = session.incomingSha256;
     const choice = prefs.get('agentChoice');
-    this.agentChoice = choice && choice in AGENT_NAMES ? choice as AgentTab : null;
+    this.agentChoice = choice && validTab(choice, this.browser) ? choice : null;
     this.sidebarShown = !prefs.get('sidebarHidden');
 
     this.toolbar = new Toolbar({
@@ -95,6 +122,9 @@ export class ReviewApp {
       nextPage: () => this.view.scrollTo(Math.min(this.doc.pageCount, this.view.page + 1), undefined, { block: 'start' }),
       agent: () => void this.connect(),
       toggleSidebar: () => this.toggleSidebar(),
+      // Focus goes back to ⋯ before a command runs, so a sheet it opens returns focus there when it closes.
+      more: this.browser ? (anchor) => openMenu(anchor,
+        this.moreMenu().map((it) => (it === 'sep' ? it : { ...it, run: () => { anchor.focus(); it.run(); } })), BROWSER.more) : undefined,
     }, { mac: host.kind === 'mac' });
     this.canvas = new Canvas({
       place: (page, anchor) => void this.place({ page, anchor }),
@@ -170,6 +200,8 @@ export class ReviewApp {
     if (host.readAloud) void host.readAloud.available().then((ok) => { this.canReadAloud = ok; this.queueRender(); });
     if (session.recording) this.resumeRecording(session.recording);
     host.setFlush?.(() => this.flush());
+    host.setDirty?.(() => this.store.hasUnsaved() || this.recorder.busy || this.sidebar.editing());
+    if (this.browser) this.wireBrowser();
     this.showHint();
     this.render();
     document.documentElement.dataset.state = 'ready';
@@ -210,7 +242,18 @@ export class ReviewApp {
       this.transient.set('restored', { key: 'restored', text: COPY.folderRestored, tone: 'info', dismissible: true });
       this.queueRender();
     }));
-    this.offs.push(host.on('speech', ({ status }) => { this.hello = { ...this.hello, speech: status }; this.queueRender(); }));
+    this.offs.push(host.on('speech', ({ status, reason }) => {
+      this.hello = { ...this.hello, speech: status };
+      if (this.browser) {
+        if (reason === 'no-words') this.noWords = true;
+        if (status === 'ready' && this.lastSpeech !== 'ready') {
+          this.toasts.show(BROWSER.speechReady, undefined, { key: 'speech' });
+          this.store.retranscribe();
+        }
+      }
+      this.lastSpeech = status;
+      this.queueRender();
+    }));
     this.offs.push(host.on('menu', ({ command }) => this.command(command)));
   }
 
@@ -248,6 +291,7 @@ export class ReviewApp {
     const typing = isTyping(e.target);
     const cmd = e.metaKey || e.ctrlKey;
     const mac = this.host.kind === 'mac';
+    if (cmd && this.browser) { this.browserKey(e, typing); return; }
     // ⌘ keys: the Mac app's menus send these as 'menu' events, so only a browser handles them here
     if (cmd && !mac) {
       const k = e.key.toLowerCase();
@@ -290,8 +334,24 @@ export class ReviewApp {
         return;
       case 'p': case 'P': if (sel) { e.preventDefault(); this.play(sel.id); } return;
       case 'Backspace': case 'Delete': if (sel) { e.preventDefault(); this.deleteNote(sel.id); } return;
+      // The browser app's whole-document note: Ctrl+Shift+N opens a private window there (SPEC-2 §4.9).
+      case 'N': if (this.browser && e.shiftKey && !e.altKey) { e.preventDefault(); void this.place({ page: null }); } return;
       default: return;
     }
+  }
+
+  /** The browser app's Ctrl keys (⌘ on a Mac), SPEC-2 §6.3. */
+  private browserKey(e: KeyboardEvent, typing: boolean): void {
+    const mod = keys.mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!mod || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (e.key === 'Enter') { e.preventDefault(); void (e.shiftKey ? this.makeVersion() : this.send()); return; }
+    if (k === '=' || k === '+') { e.preventDefault(); this.view.zoomIn(); return; }
+    if (k === '-' || k === '_') { e.preventDefault(); this.view.zoomOut(); return; }
+    if (k === '0') { e.preventDefault(); this.view.zoomReset(); return; }
+    if (typing) return;
+    if (k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return; }
+    if (k === 'y' && !keys.mac) { e.preventDefault(); this.redo(); }
   }
 
   private canRecord(): boolean { return this.host.caps.record && !this.micUnavailable; }
@@ -363,6 +423,7 @@ export class ReviewApp {
       playing: this.playing?.noteId ?? null,
       canRecord: this.host.caps.record && !this.micUnavailable,
       demo: this.host.kind === 'demo',
+      browser: this.browser,
       canPlay: (v: NoteView) => (this.host.caps.record ? !!v.note.audio : this.canReadAloud && !!v.note.transcript.text.trim()),
       agentName: this.agentName(s),
       waiting: this.waiting(s),
@@ -395,7 +456,12 @@ export class ReviewApp {
     }
     if (s.readOnly) out.push({ key: 'readonly', tone: 'warn', text: 'Heresay can’t save these notes (they may be from a newer version), so they open read-only.' });
     if (s.save.state === 'failed') {
-      out.push({ key: 'save', tone: 'error', text: COPY.saveFailed(s.save.noteNumber), actions: [{ label: COPY.tryAgain, run: () => void this.store.retrySave() }] });
+      if (this.browser && s.save.message.startsWith('E_NO_ACCESS')) {
+        out.push({ key: 'save', tone: 'error', icon: 'folder', text: BROWSER.lostAccess(this.session.pdfPath.split('/')[0] ?? ''),
+          actions: [{ label: BROWSER.allow, primary: true, run: () => void this.reallow() }] });
+      } else {
+        out.push({ key: 'save', tone: 'error', text: COPY.saveFailed(s.save.noteNumber), actions: [{ label: COPY.tryAgain, run: () => void this.store.retrySave() }] });
+      }
     }
     const ae = s.agentError;
     if (ae?.kind === 'parse') {
@@ -416,11 +482,30 @@ export class ReviewApp {
     if (this.doc.byteLength > LARGE_PDF_BYTES) out.push({ key: 'large', tone: 'info', text: COPY.large, dismissible: true });
     if (this.host.caps.record) {
       const sp = this.hello.speech;
-      if (sp === 'unavailable' || sp === 'denied') out.push({ key: 'speech', tone: 'info', icon: 'type', text: COPY.noSpeech, dismissible: true });
+      if (this.browser) out.push(...this.speechNotice(sp));
+      else if (sp === 'unavailable' || sp === 'denied') out.push({ key: 'speech', tone: 'info', icon: 'type', text: COPY.noSpeech, dismissible: true });
       else if (sp === 'needs-download') out.push({ key: 'speech', tone: 'info', icon: 'type', text: COPY.speechOffline, dismissible: true });
+    }
+    if (this.browser && s.recovered > 0) out.push({ key: 'recovered', tone: 'info', icon: 'mic', text: BROWSER.recovered, dismissible: true });
+    if (this.browser && this.updateWaiting && !recording) {
+      out.push({ key: 'update', tone: 'ready', icon: 'refresh', text: BROWSER.update, actions: [{ label: BROWSER.reload, primary: true, run: () => void this.applyUpdate() }] });
     }
     out.push(...this.transient.values());
     return out;
+  }
+
+  /** The browser's on-device speech (SPEC-2 §5.9). The download starts only from [Download]. */
+  private speechNotice(sp: Hello['speech']): NoticeSpec[] {
+    if (sp === 'needs-download') {
+      const files = this.host.browser;
+      return [{ key: 'speech', tone: 'info', icon: 'type', text: BROWSER.speechDownload, dismissible: true,
+        actions: files ? [{ label: BROWSER.download, primary: true, run: () => void files.installSpeech().catch(() => {}) }] : [] }];
+    }
+    if (sp === 'downloading') return [{ key: 'speech', tone: 'info', icon: 'type', text: BROWSER.speechDownloading, dismissible: true }];
+    if (sp === 'unavailable' || sp === 'denied') {
+      return [{ key: 'speech', tone: 'info', icon: 'type', text: this.noWords ? BROWSER.speechNoWords : BROWSER.speechUnavailable, dismissible: true }];
+    }
+    return [];
   }
 
   // ---------------------------------------------------------------- hint
@@ -567,12 +652,14 @@ export class ReviewApp {
     if (sheetOpen() || this.store.state.readOnly) return;
     if (this.recorder.busy) await this.stopRecording();
     if (this.host.caps.record) {
-      if (this.hello.firstRun && !prefs.get('primerShown')) {
+      // The browser app's hello() says firstRun only to its first page, the start screen, where nobody records; there
+      // the remembered pref alone decides (SPEC-2 §4.10: the first click on the page shows the primer).
+      if ((this.hello.firstRun || this.browser) && !prefs.get('primerShown')) {
         prefs.set('primerShown', true);
         // the pin is saved before the primer; recording starts after it
         const r = this.store.addNote(at, { record: true });
         this.afterAdd(r.id);
-        const ok = await ask({ title: 'Heresay uses the microphone', text: COPY.primer, icon: 'mic', buttons: [{ label: COPY.continue, value: 'go', primary: true }] });
+        const ok = await ask({ title: 'Heresay uses the microphone', text: this.browser ? BROWSER.primer : COPY.primer, icon: 'mic', buttons: [{ label: COPY.continue, value: 'go', primary: true }] });
         if (ok !== 'go' || !r.audioId) { this.store.recordingCancelled(r.audioId ?? ''); this.sidebar.focusText(r.id); return; }
         await this.record({ kind: 'new', noteId: r.id, number: r.number, audioId: r.audioId });
         return;
@@ -656,8 +743,12 @@ export class ReviewApp {
   private recordError(e: RecordError): void {
     if (e === 'denied' || e === 'no-mic') {
       this.micUnavailable = true;
-      this.transient.set('mic', { key: 'mic', tone: 'warn', icon: 'mic', text: e === 'denied' ? COPY.micBlocked : COPY.noMic, dismissible: true,
-        actions: e === 'denied' ? [{ label: COPY.openSystemSettings, run: () => void this.host.openSettings('microphone') }] : [] });
+      const blocked = e === 'denied';
+      this.transient.set('mic', { key: 'mic', tone: 'warn', icon: 'mic', dismissible: true,
+        text: blocked ? (this.browser ? BROWSER.micBlocked : COPY.micBlocked) : COPY.noMic,
+        // a page can't open the browser's settings, so the browser's notice has no button (SPEC-2 §5.10)
+        actions: blocked && !this.browser ? [{ label: COPY.openSystemSettings, run: () => void this.host.openSettings('microphone') }] : [] });
+      if (blocked && this.browser) announce(BROWSER.micBlockedSaid, true);
     } else {
       this.toasts.show('Heresay couldn’t start recording. You can type this note instead.');
     }
@@ -720,6 +811,7 @@ export class ReviewApp {
     if (this.host.caps.record) {
       const aid = audioId ?? v.note.audio?.id;
       if (!aid) return;
+      if (this.host.audioSrc) { void this.playFromHost(id, aid); this.queueRender(); return; }
       let audio: HTMLAudioElement;
       try { audio = new Audio(this.host.audioUrl(aid)); } catch { return; }
       const done = () => { if (this.playing?.noteId === id) { this.playing = null; this.queueRender(); } };
@@ -735,6 +827,30 @@ export class ReviewApp {
     this.queueRender();
   }
 
+  /** The browser app: a blob: URL from the host, revoked when playback ends or is replaced. */
+  private async playFromHost(id: string, aid: string): Promise<void> {
+    let audio: HTMLAudioElement | null = null;
+    let stopped = false;
+    const release = () => { if (this.audioUrl) { URL.revokeObjectURL(this.audioUrl); this.audioUrl = null; } };
+    const me = { noteId: id, stop: () => { stopped = true; audio?.pause(); release(); } };
+    this.playing = me;
+    let url: string | null = null;
+    try { url = await this.host.audioSrc!(aid); } catch { url = null; }
+    if (stopped || this.playing !== me) { if (url) URL.revokeObjectURL(url); return; }
+    if (!url) {
+      this.playing = null;
+      this.queueRender();
+      this.toasts.show('Heresay couldn’t find this recording.', undefined, { key: 'play' });
+      return;
+    }
+    this.audioUrl = url;
+    audio = new Audio(url);
+    const done = () => { if (this.playing === me) { this.playing = null; release(); this.queueRender(); } };
+    audio.addEventListener('ended', done);
+    audio.addEventListener('error', done);
+    void audio.play().catch(done);
+  }
+
   // ---------------------------------------------------------------- hand-offs
 
   private agentKnown(): boolean {
@@ -744,7 +860,7 @@ export class ReviewApp {
   private async connect(): Promise<boolean> {
     if (!this.host.caps.connect) return false;
     const r = await openConnect(this.host, { claudeDesktopInstalled: this.hello.claudeDesktopInstalled, initial: this.agentChoice,
-      moveToApps: () => void this.host.moveToApplications() });
+      moveToApps: () => void this.host.moveToApplications(), browser: this.browser });
     if (r.done) { this.agentChoice = r.tab; prefs.set('agentChoice', r.tab); this.queueRender(); }
     return r.done;
   }
@@ -792,7 +908,7 @@ export class ReviewApp {
     this.sentSomething = true;
     this.queueRender();
     if (this.host.kind === 'demo') { announce('Sent to the demo agent'); return; }
-    this.copiedSheet('answer');
+    this.copiedSheet('answer', handoff.copied);
   }
 
   private async makeVersion(): Promise<void> {
@@ -809,16 +925,18 @@ export class ReviewApp {
       if (v !== 'make') return;
     }
     if (!this.agentKnown() && !(await this.connect())) return;
-    try { await this.store.makeNextVersion(); }
+    let handoff;
+    try { handoff = await this.store.makeNextVersion(); }
     catch (e) { this.handOffFailed(e); return; }
     this.waitingSince = Date.now();
     this.sentSomething = true;
     this.queueRender();
     if (this.host.kind === 'demo') { announce(waitingForVersion(next)); return; }
-    this.copiedSheet('apply');
+    this.copiedSheet('apply', handoff.copied);
   }
 
-  private copiedSheet(kind: 'answer' | 'apply'): void {
+  private copiedSheet(kind: 'answer' | 'apply', copied = true): void {
+    if (this.browser) { this.copiedSheetBrowser(kind, copied); return; }
     if (prefs.get('copiedSheetHidden')) { this.toasts.show(COPY.messageCopied, { label: COPY.copyAgain, run: () => void this.copyAgain(kind) }); return; }
     // Heresay's own instruction names the agent the user chose, never a name the agent wrote in its file.
     const agent = this.chosenAgent();
@@ -836,6 +954,115 @@ export class ReviewApp {
             h('button.btn.primary', { type: 'button', onclick: close }, COPY.done)));
       },
     });
+  }
+
+  /** "Message copied" in the browser app (SPEC-2 §5.12); when the browser refused the clipboard, the message itself,
+   *  selected for Ctrl+C (ARCH-2 §4). */
+  private copiedSheetBrowser(kind: 'answer' | 'apply', copied: boolean): void {
+    if (!copied) { this.copyYourself(kind); return; }
+    if (prefs.get('copiedSheetHidden')) { this.toasts.show(COPY.messageCopied, { label: COPY.copyAgain, run: () => void this.copyAgain(kind) }); return; }
+    openSheet({
+      label: COPY.messageCopied, narrow: true, initialFocus: '.btn.primary',
+      build: (sheet, close) => {
+        sheet.append(
+          h('div.sheet-h', null, h('div.big-icon', null, icon('copy')), h('h2', null, COPY.messageCopied)),
+          h('div.sheet-b', null,
+            h('p.sheet-lead', { 'data-testid': 'paste-instruction' }, BROWSER.pasteIt(keys.paste, keys.enter)),
+            h('p.sheet-tip', { 'data-testid': 'where-tip' }, icon('info'), h('span', null, keys.mac ? BROWSER.whereTipMac : BROWSER.whereTip))),
+          h('div.sheet-f', null, h('span.grow'),
+            h('button.btn', { type: 'button', onclick: () => { prefs.set('copiedSheetHidden', true); close(); } }, BROWSER.dontShowAgain),
+            h('button.btn.primary', { type: 'button', onclick: close }, BROWSER.ok)));
+      },
+    });
+  }
+
+  private copyYourself(kind: 'answer' | 'apply'): void {
+    const text = this.store.message(kind);
+    openSheet({
+      label: BROWSER.copyYourself, narrow: true, initialFocus: 'textarea',
+      build: (sheet, close) => {
+        const field = h('textarea.copy-field', { readonly: true, rows: '6', 'aria-label': 'Message for your agent', 'data-testid': 'copy-field' });
+        field.value = text;
+        field.addEventListener('focus', () => field.select());
+        requestAnimationFrame(() => field.select());
+        sheet.append(
+          h('div.sheet-h', null, h('div.big-icon', null, icon('copy')), h('h2', null, BROWSER.copyYourself),
+            h('p', null, BROWSER.copyYourselfText(keys.mac ? '⌘C' : 'Ctrl+C'))),
+          h('div.sheet-b', null, field),
+          h('div.sheet-f', null, h('span.grow'), h('button.btn.primary', { type: 'button', onclick: close }, COPY.done)));
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------- the browser app's own commands
+
+  private wireBrowser(): void {
+    // A PDF dropped on the review opens it in this window, as on the start screen (SPEC-2 §4.4).
+    const files = this.host.browser;
+    const isFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    const onOver = (e: DragEvent) => { if (isFiles(e)) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; } };
+    const onDrop = (e: DragEvent) => {
+      if (!isFiles(e)) return;
+      e.preventDefault();
+      if (!files || !this.opts.openOther || sheetOpen() || !e.dataTransfer) return;
+      const got = files.dropped(e.dataTransfer.items);
+      void got.then((o) => { if (o) this.opts.openOther?.(o); }, () => {});
+    };
+    document.addEventListener('dragover', onOver);
+    document.addEventListener('drop', onDrop);
+    this.offs.push(() => { document.removeEventListener('dragover', onOver); document.removeEventListener('drop', onDrop); });
+  }
+
+  /** A new version of Heresay is waiting: offered while no recording runs (SPEC-2 §4.20). */
+  showUpdate(): void {
+    this.updateWaiting = true;
+    this.queueRender();
+  }
+
+  private async applyUpdate(): Promise<void> {
+    if (this.recorder.busy) return;
+    await this.flush().catch(() => {});
+    this.host.browser?.applyUpdate();
+  }
+
+  /** The review as the browser host knows it, for [Allow] after access was lost. */
+  private opening(): Opening | null {
+    const key = new URLSearchParams(location.search).get('r');
+    if (!key) return null;
+    return { key, pdfName: this.session.pdfName, where: this.session.pdfPath.split('/').slice(0, -1) };
+  }
+
+  private async reallow(): Promise<void> {
+    const o = this.opening();
+    const files = this.host.browser;
+    if (!o || !files) return;
+    const r = await files.allow(o).catch(() => 'denied' as const);
+    if (r !== 'open') return;
+    announce(BROWSER.folderAllowed);
+    await this.store.retrySave().catch(() => {});
+  }
+
+  private async closeReview(): Promise<void> {
+    if (this.recorder.busy) await this.stopRecording();
+    await this.flush().catch(() => {});
+    this.host.browser?.close();
+  }
+
+  private moreMenu(): (MenuItem | 'sep')[] {
+    const s = this.store.state;
+    return [
+      { label: BROWSER.menuWhole, key: keys.whole, run: () => void this.place({ page: null }), disabled: s.readOnly },
+      { label: COPY.copyChangeList, run: () => void this.copyChangeList(), disabled: s.accepted === 0 },
+      'sep',
+      { label: BROWSER.menuConnect, run: () => void this.connect() },
+      { label: BROWSER.menuWhere, run: () => whereSheet(this.session.folderPath, (t) => this.copy(t, BROWSER.pathCopied)) },
+      'sep',
+      { label: BROWSER.menuOpenAnother, run: () => this.host.browser?.newWindow() },
+      { label: BROWSER.menuClose, run: () => void this.closeReview() },
+      'sep',
+      { label: BROWSER.menuKeys, run: () => shortcutsSheet() },
+      { label: BROWSER.menuAbout, run: () => aboutSheet(this.hello.version) },
+    ];
   }
 
   private async copyAgain(kind: 'answer' | 'apply'): Promise<void> {
@@ -859,7 +1086,7 @@ export class ReviewApp {
       { label: COPY.copyChangeList, run: () => void this.copyChangeList(), disabled: this.store.state.accepted === 0 },
     ];
     if (this.host.caps.reveal) items.push({ label: COPY.showNotesFolder, key: '⌥⌘R', run: () => void this.host.reveal() });
-    if (this.host.caps.connect) items.push('sep', { label: 'Connect an agent…', run: () => void this.connect() });
+    if (this.host.caps.connect) items.push('sep', { label: this.browser ? BROWSER.menuConnect : 'Connect an agent…', run: () => void this.connect() });
     return items;
   }
 
@@ -892,7 +1119,7 @@ export class ReviewApp {
     this.render();
     let incoming: PdfDoc | null = null;
     try {
-      incoming = await loadPdf({ url: this.host.pdfUrl('incoming') });
+      incoming = await loadPdf(await pdfSource(this.host, 'incoming'));
       const session = await this.store.startNextRound(incoming);
       this.canvas.detach();
       this.view.destroy();
@@ -926,6 +1153,7 @@ export class ReviewApp {
 
   destroy(): void {
     this.host.setFlush?.(null);
+    this.host.setDirty?.(null);
     for (const t of this.timers) clearInterval(t);
     for (const off of [...this.offs, ...this.viewOffs]) off();
     this.offs = [];

@@ -11,6 +11,8 @@ import Testing
         ("heresay://local/doc/incoming.pdf", .doc(current: false)),
         ("heresay://local/audio/n-d4te1c2m-1.m4a", .audio("n-d4te1c2m-1")),
         ("heresay://local/audio/u-r3ply58a.m4a", .audio("u-r3ply58a")),
+        ("heresay://local/audio/n-d4te1c2m-1", .audio("n-d4te1c2m-1")),   // 2.0: no extension, .m4a or .webm
+        ("heresay://local/audio/u-r3ply58a", .audio("u-r3ply58a")),
     ])
     func allowedRoutes(url: String, route: Scheme.Route) {
         #expect(Scheme.route(URL(string: url)!) == route)
@@ -31,6 +33,9 @@ import Testing
         "heresay://local/audio/n-d4te1c2m.m4a",
         "heresay://local/audio/../notes.json",
         "heresay://local/audio/n-d4te1c2m-1%0A.m4a",
+        "heresay://local/audio/n-d4te1c2m-1.webm",
+        "heresay://local/audio/n-d4te1c2m-1.caf",
+        "heresay://local/audio/n-d4te1c2m",
         "heresay://local/notes.json",
         "heresay://local/",
     ])
@@ -42,6 +47,14 @@ import Testing
         #expect(Scheme.mimeType(forExtension: "mjs") == "text/javascript; charset=utf-8")
         #expect(Scheme.mimeType(forExtension: "wasm") == "application/wasm")
         #expect(Scheme.mimeType(forExtension: "bcmap") == "application/octet-stream")
+        #expect(Scheme.mimeType(forExtension: "m4a") == "audio/mp4")
+        #expect(Scheme.mimeType(forExtension: "webm") == "audio/webm")
+    }
+
+    @Test func audioCanBeReadInParts() {
+        #expect(Scheme.headers(mime: "audio/mp4", length: 10)["Accept-Ranges"] == "bytes")
+        #expect(Scheme.headers(mime: "audio/webm", length: 10)["Accept-Ranges"] == "bytes")
+        #expect(Scheme.headers(mime: "text/html; charset=utf-8", length: 10)["Accept-Ranges"] == nil)
     }
 
     @Test func headersCarryTheCSP() {

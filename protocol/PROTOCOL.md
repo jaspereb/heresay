@@ -383,7 +383,7 @@ Every response has the exact `Content-Type` (`.mjs` as `text/javascript`, `.wasm
 | `app.hello` | — | Hello (with `prefs`: the set ones of `copiedSheetHidden`, `agentChoice`, `sidebarHidden`, `primerShown`) | |
 | `doc.session` | — | Session or null | |
 | `doc.openPanel` / `doc.openSample` | — | null | |
-| `file.read` | `{name: 'notes'\|'agent'\|'text'}` | string or null | E_TOO_LARGE |
+| `file.read` | `{name: 'notes'\|'agent'\|'text'}` | string or null | E_TOO_LARGE; E_INVALID (2.0) when `agent.json` isn't UTF-8, with the §13 "isn't UTF-8" sentence as its message |
 | `file.write` | `{name: 'notes'\|'text', json}` | null | E_INVALID, E_ROUND, E_HASH, E_TOO_LARGE, E_IO |
 | `file.writeCrop` | `{noteId, png}` (base64, ≤ 3 MB) | null | E_INVALID |
 | `round.start` | `{notes, text}` | Session | E_RECORDING, E_PDF_CHANGED, E_IO |
